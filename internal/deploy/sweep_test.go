@@ -18,6 +18,60 @@ type recoverMem struct {
 	jobs  []queue.Job
 }
 
+type outboxRecoveryMem struct {
+	*recoverMem
+	pending []store.Deployment
+}
+
+func (m *outboxRecoveryMem) DispatchProjectJobs(ctx context.Context, _ string, push func(context.Context, store.Deployment) error) error {
+	for len(m.pending) > 0 {
+		if err := push(ctx, m.pending[0]); err != nil {
+			return err
+		}
+		m.pending = m.pending[1:]
+	}
+	return nil
+}
+
+// A fresh sweeper (API or worker restart) resumes initial scheduling without
+// a GitHub redelivery and without spending the execution-recovery budget.
+func TestSweepResumesProjectOutboxAfterRestart(t *testing.T) {
+	mem := &outboxRecoveryMem{recoverMem: &recoverMem{}, pending: []store.Deployment{
+		{ID: "first", ActiveJobID: "stable-first", Status: store.StatusQueued},
+		{ID: "second", ActiveJobID: "stable-second", Status: store.StatusQueued},
+		{ID: "third", ActiveJobID: "stable-third", Status: store.StatusQueued},
+	}}
+	var jobs []string
+	calls := 0
+	s := Sweeper{Store: mem, PublishProject: func(_ context.Context, d store.Deployment) error {
+		calls++
+		if calls == 2 {
+			return errors.New("Redis unavailable")
+		}
+		jobs = append(jobs, d.ActiveJobID)
+		return nil
+	}}
+	if err := s.Once(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || len(mem.pending) != 2 {
+		t.Fatal("partial publish was lost")
+	}
+	restarted := Sweeper{Store: mem, PublishProject: s.PublishProject}
+	if err := restarted.Once(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 3 || len(mem.pending) != 0 {
+		t.Fatal("restart did not finish scheduling")
+	}
+	if err := restarted.Once(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 3 {
+		t.Fatal("restart duplicated published jobs")
+	}
+}
+
 func (m *recoverMem) ListRecoverableDeployments(context.Context, time.Duration) ([]store.Deployment, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

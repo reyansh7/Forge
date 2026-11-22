@@ -33,6 +33,22 @@ Forge applies SQL from `internal/store/migrations/` at process start (`Postgres.
 
 `0024_webhook_delivery_state.sql` adds `state`, `attempt`, `deployment_id`, and `updated_at` on `github_webhook_deliveries`. Restart the API. Existing delivery rows stay `queued`, so an old id is not deployed again. A new push stays `pending` until Redis accepts the job. A failed enqueue stays `failed` and the same GitHub delivery may retry that deployment. Do not delete the row to force a retry.
 
+`0025_webhook_project_outbox.sql` adds the delivery's `project_deployment_id`
+and `project_job_outbox`. Upgrade and restart **both API and worker together**:
+older sweepers do not recognize unpublished project intent. New multi-service
+webhooks atomically save the complete release before publishing any child job.
+The API and worker resume pending publication; the delivery is not queued until
+all required entries are settled. See `docs/DEPLOYMENT_RECOVERY.md`.
+
+This additive migration preserves existing records. It does **not** infer
+release links or reopen old `queued` deliveries: earlier versions did not record
+enough identity to reconstruct a partially scheduled release safely. Inspect an
+affected historical release explicitly; never delete its delivery record as a
+retry mechanism. There is no automatic down-migration. Do not roll back to old
+binaries while new outbox intent remains pending. Application of 0025 and its
+PostgreSQL integration tests are not yet verified locally because PostgreSQL is
+unavailable; offline tests and Go build/static checks passed.
+
 Public webhook address, set before saving a repository binding:
 
 ```text

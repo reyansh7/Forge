@@ -38,6 +38,9 @@ type Sweeper struct {
 	// Push RPUSHes the new job. The deployment's node_id is a hint;
 	// the caller may place a different ready node.
 	Push func(ctx context.Context, d store.Deployment, job queue.Job) error
+	// PublishProject handles initial durable scheduling without spending the
+	// bounded execution-recovery budget during a Redis outage.
+	PublishProject func(context.Context, store.Deployment) error
 }
 
 func (s Sweeper) log() *slog.Logger {
@@ -65,6 +68,13 @@ func (s Sweeper) max() int {
 func (s Sweeper) Once(ctx context.Context) error {
 	if s.Store == nil {
 		return nil
+	}
+	if outbox, ok := s.Store.(interface {
+		DispatchProjectJobs(context.Context, string, func(context.Context, store.Deployment) error) error
+	}); ok && s.PublishProject != nil {
+		if err := outbox.DispatchProjectJobs(ctx, "", s.PublishProject); err != nil {
+			s.log().Error("project scheduling recovery failed", "err", err)
+		}
 	}
 	list, err := s.Store.ListRecoverableDeployments(ctx, s.grace())
 	if err != nil {

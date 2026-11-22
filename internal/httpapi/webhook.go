@@ -111,7 +111,19 @@ func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request) {
 		Message: push.Message,
 		Author:  push.Author,
 	})
-	if handled, settle, depID := s.webhookProjectDeploy(w, r, ctx, binding, commit); handled {
+	// The durable release identity wins over rediscovery and quota checks.
+	// Its own queued children must not cause recovery to be "ignored".
+	if lease.ProjectDeploymentID != "" {
+		s.recoverWebhookProject(w, ctx, binding, lease.ProjectDeploymentID)
+		return
+	}
+	if lease.DeploymentID != "" && s.recoverWebhookDeployment(w, r, ctx, delivery, lease) {
+		return
+	}
+	if handled, settle, depID := s.webhookProjectDeploy(w, r, ctx, binding, commit, delivery, lease); handled {
+		if settle == "" {
+			return // The outbox owns delivery completion for project releases.
+		}
 		s.finishDelivery(ctx, delivery, lease, settle, depID)
 		return
 	}
@@ -202,19 +214,22 @@ func (s *Server) recoverWebhookDeployment(w http.ResponseWriter, r *http.Request
 // returns false and the caller keeps the existing one-application path.
 // The settle state is queued when this delivery must not be retried,
 // and failed when GitHub should send the same delivery again.
-func (s *Server) webhookProjectDeploy(w http.ResponseWriter, r *http.Request, ctx context.Context, binding store.ApplicationGitHub, commit store.CommitMeta) (bool, string, string) {
+// Empty settle transfers completion ownership to the durable project outbox.
+func (s *Server) webhookProjectDeploy(w http.ResponseWriter, r *http.Request, ctx context.Context, binding store.ApplicationGitHub, commit store.CommitMeta, delivery string, lease store.WebhookLease) (bool, string, string) {
 	if s.Apps == nil || s.Projects == nil || s.ProjectDeploys == nil || s.Deployments == nil {
 		return false, "", ""
 	}
 	app, err := s.Apps.GetApplication(ctx, binding.ApplicationID)
 	if err != nil {
-		return false, "", ""
+		writeError(w, http.StatusServiceUnavailable, "could not load webhook application")
+		return true, store.DeliveryFailed, ""
 	}
 	project, err := s.Projects.GetProject(ctx, app.ProjectID)
 	if err != nil {
-		return false, "", ""
+		writeError(w, http.StatusServiceUnavailable, "could not load webhook project")
+		return true, store.DeliveryFailed, ""
 	}
-	found, err := s.discoverProjectServices(ctx, binding.OwnerID, project)
+	found, err := s.discoverProjectServicesAt(ctx, binding.OwnerID, project, commit.SHA)
 	if err != nil {
 		s.logger().Error("webhook project discover failed", "err", err)
 		writeError(w, http.StatusBadGateway, "could not read the repository from GitHub")
@@ -238,7 +253,13 @@ func (s *Server) webhookProjectDeploy(w http.ResponseWriter, r *http.Request, ct
 		return true, store.DeliveryQueued, ""
 	}
 	actor := Actor{UserID: binding.OwnerID}
-	view, status, msg := s.enqueueProjectServices(ctx, r, project, actor, selected, commit)
+	if !s.deployAttempts().allow(binding.OwnerID) {
+		writeError(w, http.StatusTooManyRequests, "too many deploy attempts")
+		return true, store.DeliveryFailed, ""
+	}
+	view, status, msg := s.enqueueProjectServices(ctx, r, project, actor, selected, commit, store.WebhookProjectInput{
+		DeliveryID: delivery, Attempt: lease.Attempt, Environment: binding.Environment,
+	})
 	depID := ""
 	if len(view.Services) > 0 {
 		depID = view.Services[0].DeploymentID
@@ -249,10 +270,15 @@ func (s *Server) webhookProjectDeploy(w http.ResponseWriter, r *http.Request, ct
 	}
 	if status != http.StatusAccepted {
 		writeError(w, status, msg)
+		if view.ID != "" {
+			// Keep pending: an ambiguous commit/publication is resolved by the
+			// durable outbox, independently of this request's lifetime.
+			return true, "", ""
+		}
 		return true, store.DeliveryFailed, depID
 	}
 	writeJSON(w, http.StatusAccepted, view)
-	return true, store.DeliveryQueued, depID
+	return true, "", ""
 }
 
 func sessionActor(s *Server, r *http.Request) (Actor, bool) {

@@ -54,10 +54,19 @@ func (s *Server) projectPlan(w http.ResponseWriter, r *http.Request) {
 // downloads manifests with the operator's token and runs detect.Discover.
 // A non-GitHub URL or a missing GitHub account is an empty plan, not an error.
 func (s *Server) discoverProjectServices(ctx context.Context, actorID string, project store.Project) ([]detect.Service, error) {
+	return s.discoverProjectServicesAt(ctx, actorID, project, "")
+}
+
+// Webhooks discover the pushed tree, not a moving main branch. A saved release
+// reuses its plan and never repeats discovery during enqueue recovery.
+func (s *Server) discoverProjectServicesAt(ctx context.Context, actorID string, project store.Project, commitSHA string) ([]detect.Service, error) {
 	if s.Discoverer != nil {
 		return s.Discoverer(ctx, project)
 	}
 	repo, ref := repoRefFromURL(project.RepositoryURL)
+	if commitSHA != "" {
+		ref = commitSHA
+	}
 	if repo == "" {
 		return []detect.Service{}, nil
 	}

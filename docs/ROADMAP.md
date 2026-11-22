@@ -394,6 +394,31 @@ Independent services may build together up to `FORGE_MAX_INFLIGHT_PER_NODE`. Ser
 
 The previous container is kept until every required service is live (migration 0020). If a required service fails after another was promoted, compensation restores the previous release in reverse promotion order and records a failure when the previous container is gone, the database restore fails, or Caddy does not switch back. That does not reverse database migrations or delete volumes. A Go build error that names exactly one `./cmd/<name>` is repaired by setting `build_package` and rebuilding once. Two commands are not guessed. An unhealthy release is not promoted.
 
+#### 7.7 / 7.10 correctness follow-up — multi-service webhook scheduling
+
+- [x] Persist the release, all child deployments with exact commit and binding
+  environment, stable job IDs, outbox entries, and delivery-to-release link
+  atomically (migration 0025).
+- [x] Resume partial publication from a redelivery or API/worker recovery sweep;
+  return 503 while scheduling is incomplete and mark the delivery queued only
+  after every required entry settles.
+- [x] Offline regressions for second/third enqueue failure, ambiguous Redis
+  acceptance, duplicate delivery, saved-plan recovery, fresh-sweeper recovery,
+  and cross-project authorization. Full `go test ./... -count=1`, `go vet ./...`,
+  and `go build ./...` passed.
+- [ ] Run the added PostgreSQL atomicity, concurrency, and lease/restart
+  integration tests, plus Redis integration: local services refused connections.
+- [ ] Run race checks with a compatible 64-bit C compiler: installed GCC cannot
+  compile 64-bit code.
+- [ ] Verify actual process crashes and a real GitHub push end to end. Docker
+  Desktop and a public webhook test environment were unavailable.
+
+This fixes the existing webhook path, not a new phase. Initial intent survives
+Redis failure without spending execution retries. Published jobs retain normal
+bounded execution recovery. Historical deliveries already marked queued are
+not reopened or deleted. Manual Deploy All and rollback scheduling are unchanged.
+Details and independent verification commands: `docs/DEPLOYMENT_RECOVERY.md`.
+
 ### Increment 7.11 — workspace diagnostics (COMPLETE)
 
 Authorized in chat as the measurement increment after 7.10. A fetched tree that exceeds `FORGE_WORKSPACE_MAX_BYTES` (default `256 << 20`, 256 MiB) fails before build with the configured limit, the measured regular-file total, and the largest few relative paths. Symlinks are not followed. The error is the application quota, not a full host disk. The worker logs `deploy measurements` with fetch, detect, build, container-start, health, and total durations. Stages that did not run are `unavailable`, not 0. `transferred_bytes` is always `unavailable` because shallow `git clone` does not report wire size. `workspace_bytes` is the extracted regular-file sum when the walk finishes. No migration. The default cap is unchanged. Not BuildKit, not archive fetch, not a larger quota.

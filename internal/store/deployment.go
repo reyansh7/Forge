@@ -595,8 +595,10 @@ func (p *Postgres) ClaimQueuedJob(ctx context.Context, id, jobID string) (Deploy
 // AcquireLease lets one worker own a queued attempt.
 //
 // The UPDATE matches status=queued, the current active_job_id, and a
-// missing or already-expired lease. Two workers popping the same job
-// cannot both win. The loser gets ErrLeaseLost and must not build.
+// missing lease. An expired lease must go through the sweeper, which rotates
+// active_job_id before admitting another worker. Otherwise a duplicate message
+// could revive the same identity while its old pipeline is still unwinding.
+// Two workers popping the same job cannot both win.
 func (p *Postgres) AcquireLease(ctx context.Context, id, jobID, nodeID string, ttl time.Duration) (Deployment, error) {
 	id, err := ParseUUID(id)
 	if err != nil {
@@ -621,7 +623,7 @@ func (p *Postgres) AcquireLease(ctx context.Context, id, jobID, nodeID string, t
 		WHERE id = $1::uuid
 		  AND status = 'queued'
 		  AND active_job_id = $2
-		  AND (lease_until IS NULL OR lease_until < now())
+		  AND lease_until IS NULL
 		RETURNING `+deploymentReturning, id, jobID, nodeID, secondsInterval(ttl))
 	d, err := scanInsertedDeployment(row)
 	if err == nil {
@@ -668,9 +670,9 @@ func (p *Postgres) RenewLease(ctx context.Context, id, jobID, nodeID string, ttl
 // ExpireNodeLeases marks this node's in-flight attempts abandoned.
 //
 // Called when that worker process starts. The previous process is gone,
-// so its lease must not keep the sweeper waiting. Queued rows are left
-// alone: they have not been acquired, and a Redis message may still
-// be valid. Does not change LIVE rows.
+// so its lease must not keep the sweeper waiting. Unleased queued rows are
+// left alone. A leased queued row covers a crash between AcquireLease and
+// the first status write and must expire too. Does not change LIVE rows.
 func (p *Postgres) ExpireNodeLeases(ctx context.Context, nodeID string) (int, error) {
 	nodeID, err := ParseUUID(nodeID)
 	if err != nil {
@@ -680,7 +682,8 @@ func (p *Postgres) ExpireNodeLeases(ctx context.Context, nodeID string) (int, er
 		UPDATE deployments
 		SET lease_until = now() - interval '1 second', updated_at = now()
 		WHERE node_id = $1::uuid
-		  AND status IN ('detecting','building','provisioning','deploying','health_check')
+		  AND status IN ('queued','detecting','building','provisioning','deploying','health_check')
+		  AND lease_until IS NOT NULL
 	`, nodeID)
 	if err != nil {
 		return 0, fmt.Errorf("expire node leases: %w", err)
@@ -702,20 +705,27 @@ func secondsInterval(d time.Duration) string {
 // Queued with no lease, older than grace: Redis likely dropped the
 // message. In-progress with an expired lease: the worker stopped
 // renewing. LIVE rows are never returned.
+// Outbox-owned initial scheduling is a separate retry budget. A queued sibling
+// may be waiting on a not-yet-published dependency, so exclude the whole release's
+// queued rows until publication finishes. Repeat this guard in conditional
+// writes so an old list snapshot cannot consume those execution retries.
 func (p *Postgres) ListRecoverableDeployments(ctx context.Context, grace time.Duration) ([]Deployment, error) {
 	if grace <= 0 {
 		grace = RecoverGrace
 	}
 	rows, err := p.db.QueryContext(ctx, deploymentSelect+`
-		WHERE (
+		WHERE NOT EXISTS (SELECT 1 FROM project_job_outbox o
+		  JOIN project_job_outbox own ON own.project_deployment_id=o.project_deployment_id
+		  WHERE own.deployment_id=d.id AND o.published_at IS NULL
+		    AND (d.status='queued' OR o.deployment_id=d.id))
+		AND ((
 		  d.status = 'queued'
-		  AND d.lease_until IS NULL
-		  AND d.updated_at < now() - $1::interval
+		  AND ((d.lease_until IS NULL AND d.updated_at < now() - $1::interval) OR d.lease_until < now())
 		) OR (
 		  d.status IN ('detecting','building','provisioning','deploying','health_check')
 		  AND d.lease_until IS NOT NULL
 		  AND d.lease_until < now()
-		)
+		))
 		ORDER BY d.updated_at ASC
 	`, secondsInterval(grace))
 	if err != nil {
@@ -762,8 +772,12 @@ func (p *Postgres) RequeueRecoverable(ctx context.Context, id, expectedStatus, j
 		WHERE id = $1::uuid
 		  AND status = $3
 		  AND recovery_count < $4
+		  AND NOT EXISTS (SELECT 1 FROM project_job_outbox o
+		    JOIN project_job_outbox own ON own.project_deployment_id=o.project_deployment_id
+		    WHERE own.deployment_id=deployments.id AND o.published_at IS NULL
+		      AND (deployments.status='queued' OR o.deployment_id=deployments.id))
 		  AND (
-		    (status = 'queued' AND lease_until IS NULL AND updated_at < now() - $5::interval)
+		    (status = 'queued' AND ((lease_until IS NULL AND updated_at < now() - $5::interval) OR lease_until < now()))
 		    OR (status IN ('detecting','building') AND lease_until IS NOT NULL AND lease_until < now())
 		  )
 		RETURNING `+deploymentReturning, id, jobID, expectedStatus, max, secondsInterval(grace))
@@ -802,11 +816,14 @@ func (p *Postgres) FailRecoverable(ctx context.Context, id, expectedStatus, mess
 		WHERE id = $1::uuid
 		  AND status = $3
 		  AND status <> 'live'
+		  AND NOT EXISTS (SELECT 1 FROM project_job_outbox o
+		    JOIN project_job_outbox own ON own.project_deployment_id=o.project_deployment_id
+		    WHERE own.deployment_id=deployments.id AND o.published_at IS NULL
+		      AND (deployments.status='queued' OR o.deployment_id=deployments.id))
 		  AND (
 		    (
 		      status = 'queued'
-		      AND lease_until IS NULL
-		      AND updated_at < now() - $4::interval
+		      AND ((lease_until IS NULL AND updated_at < now() - $4::interval) OR lease_until < now())
 		      AND recovery_count >= $5
 		    )
 		    OR (

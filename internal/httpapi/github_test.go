@@ -580,7 +580,7 @@ func TestWebhookPushDeploysEveryServiceOnce(t *testing.T) {
 	srv, gh, app := githubAppFixture(t)
 	jobs := &recJobs{}
 	srv.Jobs = jobs
-	srv.ProjectDeploys = newMemProjectDeploys()
+	srv.ProjectDeploys = newWebhookProjectMemory(srv, gh)
 	srv.Discoverer = func(context.Context, store.Project) ([]detect.Service, error) {
 		return []detect.Service{
 			{Name: "ml-model", Root: "ml-model", Kind: "python", Port: 8000, Deployable: true, Public: boolPtr(false)},

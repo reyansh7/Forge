@@ -209,6 +209,20 @@ Redis should not replace PostgreSQL as the durable source of truth.
 
 ### 4.5 Worker
 
+**Multi-service webhook scheduling follow-up:** migration 0025 adds a PostgreSQL
+transactional outbox. A single transaction saves the release, every child with
+the pushed SHA and binding environment, stable job IDs, and the delivery's
+release identity before Redis publication. HTTP returns 503 while publication
+is incomplete. API and worker sweeps resume the saved intent; redelivery resumes
+the same release before discovery or quota checks. The delivery becomes queued
+only when no outbox entries remain pending. Publication may repeat the same
+message after an ambiguous Redis response; worker leases prevent duplicate
+execution. Expired queued leases require job-ID rotation through recovery.
+Queued siblings do not spend execution retries while initial scheduling remains
+pending. This outbox covers multi-service webhooks; the existing single-app and
+manual scheduling paths remain. See `docs/DEPLOYMENT_RECOVERY.md` for validation
+limits and `docs/UPGRADES.md` for historical-delivery limitations.
+
 Workers execute asynchronous Forge operations.
 
 The worker is responsible for tasks such as:

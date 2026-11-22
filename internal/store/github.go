@@ -567,18 +567,20 @@ func (p *Postgres) BeginWebhookDelivery(ctx context.Context, deliveryID string) 
 	var state string
 	var attempt int
 	var dep sql.NullString
+	var projectDep sql.NullString
 	var updated time.Time
 	err = tx.QueryRowContext(ctx, `
-		SELECT state, attempt, deployment_id::text, updated_at
+		SELECT state, attempt, deployment_id::text, updated_at, project_deployment_id::text
 		FROM github_webhook_deliveries
 		WHERE delivery_id = $1
 		FOR UPDATE
-	`, deliveryID).Scan(&state, &attempt, &dep, &updated)
+	`, deliveryID).Scan(&state, &attempt, &dep, &updated, &projectDep)
 	if err != nil {
 		return WebhookLease{}, fmt.Errorf("lock webhook delivery: %w", err)
 	}
 	row := DeliveryRow{
 		Exists: true, State: state, Attempt: attempt, UpdatedAt: updated,
+		ProjectDeploymentID: projectDep.String,
 	}
 	if dep.Valid {
 		row.DeploymentID = dep.String
@@ -620,6 +622,10 @@ func (p *Postgres) FinishWebhookDelivery(ctx context.Context, deliveryID string,
 		    deployment_id = NULLIF($4, '')::uuid,
 		    updated_at = now()
 		WHERE delivery_id = $1 AND attempt = $2 AND state = 'pending'
+		  AND ($3 <> 'queued' OR NOT EXISTS (
+		      SELECT 1 FROM project_job_outbox o
+		      WHERE o.project_deployment_id = github_webhook_deliveries.project_deployment_id
+		        AND o.published_at IS NULL))
 	`, deliveryID, attempt, state, deploymentID)
 	if err != nil {
 		return fmt.Errorf("finish webhook delivery: %w", err)

@@ -6,8 +6,8 @@ const (
 	// DeliveryPending means one in-flight request owns this GitHub
 	// delivery. A second request must not create another deployment.
 	DeliveryPending = "pending"
-	// DeliveryFailed means the push was accepted but no job was queued.
-	// GitHub's retry of the same delivery id may continue.
+	// DeliveryFailed means handling did not finish. Some children may already
+	// exist; a retry must reuse the recorded deployment or project identity.
 	DeliveryFailed = "failed"
 	// DeliveryQueued means this delivery has been decided. A repeat
 	// must not start a second release.
@@ -22,11 +22,12 @@ const (
 // DeliveryRow is the stored state of one X-GitHub-Delivery.
 // Exists is false when Begin has not inserted it yet.
 type DeliveryRow struct {
-	Exists       bool
-	State        string
-	Attempt      int
-	DeploymentID string
-	UpdatedAt    time.Time
+	Exists              bool
+	State               string
+	Attempt             int
+	DeploymentID        string
+	ProjectDeploymentID string
+	UpdatedAt           time.Time
 }
 
 // WebhookLease is what BeginWebhookDelivery gives the HTTP handler.
@@ -35,14 +36,15 @@ type DeliveryRow struct {
 // Busy means another request still holds a fresh pending row: the
 // caller returns 503 so GitHub retries, and must not answer 200.
 // Recover means a previous attempt failed or was abandoned. The
-// caller re-queues DeploymentID when that row is still queued
+// caller resumes ProjectDeploymentID's outbox, or re-queues DeploymentID,
 // instead of inserting a second deployment.
 type WebhookLease struct {
-	Proceed      bool
-	Busy         bool
-	Recover      bool
-	Attempt      int
-	DeploymentID string
+	Proceed             bool
+	Busy                bool
+	Recover             bool
+	Attempt             int
+	DeploymentID        string
+	ProjectDeploymentID string
 }
 
 // StepWebhookDelivery is the delivery state machine, without a database.
@@ -74,7 +76,7 @@ func StepWebhookDelivery(now time.Time, row DeliveryRow) (WebhookLease, Delivery
 		row.State = DeliveryPending
 		row.UpdatedAt = now
 		return WebhookLease{
-			Proceed: true, Recover: true, Attempt: row.Attempt, DeploymentID: row.DeploymentID,
+			Proceed: true, Recover: true, Attempt: row.Attempt, DeploymentID: row.DeploymentID, ProjectDeploymentID: row.ProjectDeploymentID,
 		}, row
 	case DeliveryFailed:
 		id := row.DeploymentID
@@ -82,7 +84,7 @@ func StepWebhookDelivery(now time.Time, row DeliveryRow) (WebhookLease, Delivery
 		row.State = DeliveryPending
 		row.UpdatedAt = now
 		return WebhookLease{
-			Proceed: true, Recover: true, Attempt: row.Attempt, DeploymentID: id,
+			Proceed: true, Recover: true, Attempt: row.Attempt, DeploymentID: id, ProjectDeploymentID: row.ProjectDeploymentID,
 		}, row
 	default:
 		return WebhookLease{Busy: true, Attempt: row.Attempt}, row

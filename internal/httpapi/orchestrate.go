@@ -154,7 +154,7 @@ func (s *Server) deployProject(w http.ResponseWriter, r *http.Request) {
 // a user value of the same name so a pasted URL cannot drift. Other
 // user variables are left alone. A dependency cycle is a 400: Forge
 // does not pick an order.
-func (s *Server) enqueueProjectServices(ctx context.Context, r *http.Request, project store.Project, actor Actor, selected []detect.Service, commit store.CommitMeta) (projectDeployResponse, int, string) {
+func (s *Server) enqueueProjectServices(ctx context.Context, r *http.Request, project store.Project, actor Actor, selected []detect.Service, commit store.CommitMeta, webhook ...store.WebhookProjectInput) (projectDeployResponse, int, string) {
 	apps, err := s.Apps.ListApplicationsByProject(ctx, project.ID)
 	if err != nil {
 		s.logger().Error("list apps for project deploy failed", "err", err)
@@ -185,6 +185,33 @@ func (s *Server) enqueueProjectServices(ctx context.Context, r *http.Request, pr
 	plan, err := json.Marshal(deployPlanSnapshot{Services: ordered, Links: links, Note: note})
 	if err != nil {
 		return projectDeployResponse{}, http.StatusInternalServerError, "failed to create deployment"
+	}
+	if len(webhook) != 0 {
+		durable, ok := s.ProjectDeploys.(webhookProjectStore)
+		if !ok {
+			return projectDeployResponse{}, http.StatusInternalServerError, "durable project scheduling is not configured"
+		}
+		in := webhook[0]
+		in.ProjectID, in.OwnerID, in.Note, in.Plan, in.Commit = project.ID, actor.UserID, note, plan, commit
+		for _, svc := range ordered {
+			in.Services = append(in.Services, store.ProjectDeploymentService{
+				ApplicationID: byName[svc.Name].ID, ServiceName: svc.Name,
+				RootDirectory: svc.Root, BuildPackage: svc.Package,
+			})
+		}
+		rollout, rows, err := durable.CreateWebhookProject(ctx, in)
+		if err != nil {
+			s.logger().Error("persist webhook project intent failed", "err", err)
+			return projectDeployResponse{}, http.StatusServiceUnavailable, "could not persist project scheduling intent"
+		}
+		s.audit(r, actor.UserID, "project.deploy", "project", project.ID, map[string]string{
+			"project_deployment_id": rollout.ID, "status": "scheduling",
+		})
+		if err := durable.DispatchProjectJobs(ctx, rollout.ID, s.PublishProjectJob); err != nil {
+			s.logger().Error("publish webhook project jobs failed", "err", err)
+			return s.projectDeployJSON(ctx, rollout, rows), http.StatusServiceUnavailable, "project scheduling is incomplete; recovery will retry"
+		}
+		return s.projectDeployJSON(ctx, rollout, rows), http.StatusAccepted, ""
 	}
 	rollout, err := s.ProjectDeploys.CreateProjectDeployment(ctx, project.ID, note, plan)
 	if err != nil {

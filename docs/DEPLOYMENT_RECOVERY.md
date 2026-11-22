@@ -35,6 +35,71 @@ Automatic re-queue does not cover `provisioning`, `deploying`, or `health_check`
 
 `recovery_count` stops at 2 automatic re-queues. The next expiry is `failed`, not a loop.
 
+## Multi-service GitHub scheduling
+
+Migration `0025_webhook_project_outbox.sql` adds durable **initial scheduling**
+for multi-service webhooks. The old fan-out could enqueue service A, fail at B,
+return 202 anyway, and permanently mark the delivery queued. It also attached
+each child to the project release only after Redis publication.
+
+The webhook now prepares the service applications, then commits the release,
+all child deployments, their exact push SHA and binding environment, stable job
+IDs, outbox entries, and the delivery's release ID in one PostgreSQL transaction.
+No job is published before that transaction commits. Discovery reads the pushed
+SHA; recovery reads the saved plan rather than the current branch.
+
+The handler attempts publication immediately. A Redis or placement failure
+returns 503 and leaves scheduling pending. A fresh pending delivery remains busy
+for its existing 20-second lease; after expiry, redelivery resumes the recorded
+release before discovery or quota checks. Both API and worker recovery sweeps
+also publish pending intent without needing GitHub to redeliver.
+
+Publication is at least once: a crash after Redis accepts a job but before
+PostgreSQL records acceptance can produce another message with the **same job
+ID**. Worker lease acquisition admits one copy. Expired leases require recovery
+to rotate the job ID before a new worker is admitted. A worker restart also
+expires a lease acquired while the row was still `queued`.
+
+The publisher uses a transaction-scoped advisory lock and a five-second timeout
+per job, processes at most 100 jobs per pass, and delays failed background
+attempts by 20 seconds. Initial scheduling retries do not consume the bounded
+execution-recovery budget. Queued siblings are excluded from ordinary recovery
+while any release outbox entry remains pending. The delivery becomes `queued`
+only after every entry is published or its child has already been acquired or
+closed. Deployment success still requires all required services to become live.
+
+Application/settings preparation precedes the intent transaction and can be
+repeated after a crash; it does not enqueue work. The outbox applies to
+multi-service GitHub webhooks. Manual Deploy All and image rollback retain their
+existing scheduling paths; single-application webhook retry retains its existing
+deployment identity. After initial publication, ordinary queue-loss and execution
+recovery still have their existing bounded retry policy.
+
+### Verification recorded for this fix
+
+- `go test ./... -count=1`, `go vet ./...`, and `go build ./...` passed.
+- Offline regressions inject second/third enqueue failures and ambiguous Redis
+  acceptance, verify one release and stable jobs, reject cross-project recovery,
+  and exercise fresh-sweeper recovery without redelivery.
+- PostgreSQL tests were added for atomic rollback, partial publication,
+  concurrent retries/publishers, duplicate leases, and worker restart. They were
+  **skipped** because `127.0.0.1:15432` refused connections. Redis integration was
+  **skipped** because `127.0.0.1:6379` refused connections. Docker Desktop was
+  unavailable. No live deployment or public GitHub delivery was tested.
+- Race checks could not compile: the installed GCC reports
+  `64-bit mode not compiled in`. This is not a race-test pass.
+
+After the existing local test services are available, run:
+
+```text
+go test ./internal/store -run "TestWebhookProject.*AgainstPostgres" -v -count=1
+go test ./internal/queue -run TestRedisEnqueueDequeueAgainstDocker -v -count=1
+go test -race ./internal/httpapi ./internal/store ./internal/deploy ./internal/worker ./internal/queue ./internal/schedule -count=1
+```
+
+Inspect the verbose output for skips. Migration and actual PostgreSQL locking
+behavior remain unverified until these integration tests run against PostgreSQL.
+
 ## What this does not do
 
 - It does not move a running container to another machine.

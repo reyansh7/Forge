@@ -208,7 +208,9 @@ func (p *Postgres) listProjectDeploymentServices(ctx context.Context, rolloutID 
 		       previous_deployment_id::text, promoted_at, compensation, compensation_error, created_at
 		FROM project_deployment_services
 		WHERE project_deployment_id = $1::uuid
-		ORDER BY created_at ASC
+		ORDER BY (SELECT o.ordinal FROM project_job_outbox o
+		          WHERE o.deployment_id = project_deployment_services.deployment_id) ASC NULLS LAST,
+		         created_at ASC
 	`, rolloutID)
 	if err != nil {
 		return nil, fmt.Errorf("list project deployment services: %w", err)

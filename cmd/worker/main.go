@@ -10,6 +10,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/reyansh7/Forge/internal/proxy"
 	"github.com/reyansh7/Forge/internal/queue"
 	"github.com/reyansh7/Forge/internal/runtime"
+	"github.com/reyansh7/Forge/internal/schedule"
 	"github.com/reyansh7/Forge/internal/secrets"
 	"github.com/reyansh7/Forge/internal/store"
 	"github.com/reyansh7/Forge/internal/worker"
@@ -128,6 +130,39 @@ func run(log *slog.Logger) error {
 	go deploy.RunSweep(ctx, deploy.Sweeper{
 		Log:   log,
 		Store: pg,
+		// Initial intent survives an API crash. Placement still goes through
+		// the scheduler; restarting a worker must not bypass node capacity.
+		PublishProject: func(ctx context.Context, d store.Deployment) error {
+			if d.NodeID == "" {
+				previous, err := pg.ListDeploymentsByApplication(ctx, d.ApplicationID)
+				if err != nil {
+					return err
+				}
+				prefer := ""
+				for _, old := range previous {
+					if old.NodeID != "" && store.SameEnvironment(old.Environment, d.Environment) {
+						prefer = old.NodeID
+						break
+					}
+				}
+				sched := schedule.Scheduler{Nodes: pg, MaxInflight: cfg.MaxInflightPerNode}
+				target, err := sched.PlacePrefer(ctx, prefer)
+				if err != nil {
+					return err
+				}
+				if err := pg.SetDeploymentNode(ctx, d.ID, target.ID); err != nil {
+					return err
+				}
+				d.NodeID = target.ID
+			}
+			payload, err := json.Marshal(struct {
+				DeploymentID string `json:"deployment_id"`
+			}{d.ID})
+			if err != nil {
+				return err
+			}
+			return q.EnqueueOn(ctx, d.NodeID, queue.Job{ID: d.ActiveJobID, Type: queue.TypeDeploy, Payload: payload})
+		},
 		Stop: func(ctx context.Context, name string) error {
 			return runtime.HostDocker{}.Stop(ctx, name)
 		},

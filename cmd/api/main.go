@@ -149,10 +149,13 @@ func run(log *slog.Logger) error {
 		},
 	}
 
+	// Initialize shared HTTP metrics before background publication can use them.
+	handler := api.Handler()
 	sched := &schedule.Scheduler{Nodes: pg, MaxInflight: cfg.MaxInflightPerNode}
 	go deploy.RunSweep(ctx, deploy.Sweeper{
-		Log:   log,
-		Store: pg,
+		Log:            log,
+		Store:          pg,
+		PublishProject: api.PublishProjectJob,
 		Stop: func(ctx context.Context, name string) error {
 			return runtime.HostDocker{}.Stop(ctx, name)
 		},
@@ -172,7 +175,7 @@ func run(log *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:    cfg.Addr,
-		Handler: api.Handler(),
+		Handler: handler,
 		// ReadHeaderTimeout is Slowloris protection: a client that dribbles
 		// headers forever cannot hold a goroutine open indefinitely.
 		ReadHeaderTimeout: 5 * time.Second,
