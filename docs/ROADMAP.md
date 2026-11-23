@@ -38,9 +38,9 @@ Future-phase work must not be implemented merely because it is known to be requi
 
 | Kind | Phases | Meaning |
 |------|--------|---------|
-| **CURRENT** | 0, 1, 2, 3, 4, 5, 6, 7.1–7.16 | Implemented through Phase 6 plus Phase 7 increments 7.1–7.16 (through the deployment doctor). AWS apply is still operator work (`docs/AWS.md`). |
-| **NEXT** | 7 (further increments) | Remaining Phase 7 items only after the developer names the increment (or `START PHASE 7` again with a pick). |
-| **FUTURE** | 8–10 | Documented sequence. Not authorized. |
+| **CURRENT** | 0, 1, 2, 3, 4, 5, 6, 7.1–7.16, 8 started | Implemented through Phase 6 plus Phase 7 increments 7.1–7.16. Phase 8 is authorized as Oracle Always Free, not an applied tenancy. AWS files in `deploy/aws/` stay as the earlier package. |
+| **NEXT** | 8 (OCI, unapplied) | Finish local safety and the Oracle install package. Do not `terraform apply`. Remaining Phase 7 items (7.17+) stay deferred unless named. |
+| **FUTURE** | 9–10 | Documented sequence. Not authorized. |
 
 Security requirements apply in every phase. Phases 3 and 5 add **depth**; they do not mark the start of security.
 
@@ -55,12 +55,12 @@ Security requirements apply in every phase. Phases 3 and 5 add **depth**; they d
 5 Production hardening      COMPLETE
 6 Multi-node infrastructure   COMPLETE
 7 Advanced platform          IN PROGRESS (7.1–7.16)
-8 Cloud / AWS readiness
+8 Oracle Always Free         IN PROGRESS (not applied)
 9 High availability / scaling
 10 Multi-region / operational intelligence
 ```
 
-**Reasoning:** do not distribute or publicly expose an unauthenticated, weakly observed control plane. Authentication and deeper isolation (Phase 3) come before leaving loopback. Observability (Phase 4) comes before calling the system production. Production hardening (Phase 5) stays **single-node** so TLS, backups, and quotas exist before a second worker. Multi-node (Phase 6) waits until one node is trustworthy. Advanced PaaS features (Phase 7) wait until operation is honest. AWS (Phase 8) maps existing roles; it is not a rewrite. HA and multi-region come last.
+**Reasoning:** do not distribute or publicly expose an unauthenticated, weakly observed control plane. Authentication and deeper isolation (Phase 3) come before leaving loopback. Observability (Phase 4) comes before calling the system production. Production hardening (Phase 5) stays **single-node** so TLS, backups, and quotas exist before a second worker. Multi-node (Phase 6) waits until one node is trustworthy. Advanced PaaS features (Phase 7) wait until operation is honest. Phase 8 is a single Oracle Ampere VM running the same roles. It is not Kubernetes and not a rewrite. The earlier AWS package remains in the repo. HA and multi-region come last.
 
 This **reorders unimplemented work**. Former “Phase 5 multi-node before Phase 6 production hardening” is rejected as less safe. Completed Phases 0–5 keep their numbers and status.
 
@@ -189,7 +189,7 @@ Deepen isolation and introduce **control-plane identity**. Security already appl
 **3.a Control-plane authentication and authorization**
 
 - First operator via `POST /auth/bootstrap` (empty `users` table only) or `POST /auth/signup`
-- `POST /auth/signup` (name + password + password_confirm) creates another operator with their own `owner_id`
+- `POST /auth/signup` creates the first owner while `users` is empty. After that it returns 403 unless `FORGE_ALLOW_SIGNUP=1`
 - `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `GET /auth/status`
 - bcrypt password hashes; sessions store SHA-256 of the token, not the token
 - Bearer `Authorization` and `forge_session` cookie. A new login/signup replaces the cookie and revokes the previous session presented by that browser. Cookie wins if both are present.
@@ -479,34 +479,46 @@ Each increment has tests and a security review. Rollback + new strategy coexist.
 
 ---
 
-## 11. Phase 8 — Cloud / AWS Readiness and Deployment
+## 11. Phase 8 — Oracle Cloud Always Free
 
-**Status: FUTURE.** Do not implement until `START PHASE 8`.
+**Status: IN PROGRESS** (authorized in chat as `START PHASE 8`, retargeted from the earlier AWS-first wording). No OCI tenancy has been created by this repository. Do not run `terraform apply` or `terraform destroy` without a separate operator approval. Do not create paid resources.
 
 ### Objective
 
-Run the **same roles** on AWS inside the Free Tier envelope (`docs/ARCHITECTURE.md` section 11). No rewrite into a different product.
+Run the **same roles** (API, worker, PostgreSQL, Redis, Docker, Caddy, Next.js dashboard) on one Oracle Cloud Infrastructure Ampere A1 virtual machine inside the Always Free allowance. No Kubernetes, no paid load balancer, no paid managed database, no NAT Gateway.
+
+`deploy/aws/` and `docs/AWS.md` remain the earlier single-host package. They are not the Phase 8 target and must not be applied as if they were Oracle.
 
 ### Prerequisites
 
-Phase 5. Prefer Phase 6 if more than one worker is in scope. Explicit operator authorization for AWS accounts and spend.
+Phases 5 and 6 are already in the codebase. The operator must own the DNS zone used for `console` and application hostnames. `forge.com` is an example, not a claim that this repository owns that domain. Set `FORGE_APPS_DOMAIN` and `FORGE_CONTROL_HOST` to the zone the operator controls.
 
-### Capabilities
+### Capabilities in progress
 
-- Documented mapping: API, PostgreSQL, queue, worker, runtime, proxy
-- Adapters behind existing interfaces (`JobQueue`, store, runtime, proxy)
-- Idle-cheap, no NAT Gateway as default, cleanup of unused resources
-- Self-hosted Compose remains valid
+- Password registration closed after the first owner (`FORGE_ALLOW_SIGNUP` defaults off)
+- Session cookie `Secure` when `FORGE_PUBLIC_BASE` is `https://`
+- `deploy/oci/` configuration for one `VM.Standard.A1.Flex` at most 2 OCPUs and 12 GB, ports 80/443, SSH restricted to an operator CIDR, and no public database, API, or Caddy admin port
+- Host installer `deploy/oci/install-forge.sh` (`install`, `check`, `rollback`), systemd units, a loopback Caddyfile, and a backup timer that does not delete older dumps. Syntax-checked only. Not executed on Ubuntu.
+- Operator guide in `docs/ORACLE_DEPLOYMENT.md` and the blocked smoke procedure in `docs/OCI_ACCEPTANCE.md`
+
+### Still not done
+
+- No `terraform apply` has been run
+- No ARM64 build of a user application has been verified here
+- No public HTTPS name has been issued
+- No GitHub.com webhook has been delivered to a public Forge
+- Wildcard DNS-01 certificates are not implemented
+- systemd install on a real Ubuntu ARM host is not verified
 
 ### Security requirements
 
-IAM least privilege. No long-lived keys in git. Workloads still untrusted. Cloud does not justify `--privileged` or Docker socket mounts.
+No long-lived cloud keys in git. Workloads stay untrusted. The Docker socket is not mounted into an internet-facing application container. A shared Docker host is not strong isolation against hostile build code. First deployment is trusted, allowlisted repositories only.
 
 ### Verification / exit criteria
 
-A named, authorized deploy that an operator can tear down. Cost assumptions documented. Local path still works.
+A named operator deploy the operator can tear down, staying inside Always Free limits, with local `go test` still passing. Cost assumptions documented. Until a real VM exists, Phase 8 is not complete.
 
-**Do not start this phase as a side effect of documenting it.**
+**Documenting this phase is not permission to provision it.**
 
 ---
 
@@ -604,6 +616,8 @@ Before moving forward:
 **Phase 6 — COMPLETE** (authorized `START PHASE 6`)
 
 **Phase 7 — IN PROGRESS** (authorized `START PHASE 7`). Increments 7.1–7.16 are done. The status paragraph in section 10 is authoritative.
+
+**Phase 8 — IN PROGRESS** (authorized in chat as Oracle Always Free, replacing the AWS-first target). No tenancy has been provisioned. `deploy/aws/` is historical. See section 11. Phase 8 is not complete.
 
 Increment 0.1 (done): loopback Postgres + Redis, Go API `GET /health`.
 

@@ -133,6 +133,7 @@ func run(log *slog.Logger) error {
 		Runtime:              runtime.HostDocker{},
 		Router: proxy.Caddy{
 			AdminURL:        cfg.CaddyAdminURL,
+			AdminBind:       cfg.CaddyAdminBind,
 			UpstreamHost:    cfg.CaddyUpstreamHost,
 			Domains:         pg,
 			AppsDomain:      cfg.AppsDomain,
@@ -142,6 +143,9 @@ func run(log *slog.Logger) error {
 		Auth:          pg,
 		Schemas:       pg,
 		SecureCookies: cfg.TLSEnabled(),
+		AllowSignup:   cfg.AllowSignup,
+		SetupToken:    cfg.SetupToken,
+		PublicBind:    cfg.AllowPublicBind,
 		Limits: httpapi.Limits{
 			MaxProjectsPerOwner: cfg.MaxProjectsPerOwner,
 			MaxInflightDeploys:  cfg.MaxInflightDeploys,

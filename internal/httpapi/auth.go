@@ -2,9 +2,12 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -146,8 +149,10 @@ func bearerOrCookie(r *http.Request) string {
 
 func clientIP(r *http.Request) string {
 	// RemoteAddr is host:port as seen by net/http. We ignore
-	// X-Forwarded-For: this process is loopback-only and that header
-	// would let a client pick someone else's rate-limit bucket.
+	// X-Forwarded-For. The header is client-controlled unless a
+	// trusted proxy replaces it, and the Next.js rewrite already
+	// makes every dashboard request look like 127.0.0.1. First-owner
+	// protection is the setup token, not this address.
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
@@ -166,6 +171,9 @@ type authCredentials struct {
 	Username        string `json:"username"`
 	Password        string `json:"password"`
 	PasswordConfirm string `json:"password_confirm"`
+	// SetupToken is presented once, by the operator, to create the
+	// first owner on a public origin. It is not a session.
+	SetupToken string `json:"setup_token"`
 }
 
 type authUserResponse struct {
@@ -180,6 +188,17 @@ type authSessionResponse struct {
 
 type authStatusResponse struct {
 	BootstrapRequired bool `json:"bootstrap_required"`
+	// SignupOpen is true for the first owner when setup is possible,
+	// or when the operator set AllowSignup. A public server with no
+	// setup token keeps this false.
+	SignupOpen bool `json:"signup_open"`
+	// SetupTokenRequired means the create-owner form must send
+	// setup_token. The token value is not included.
+	SetupTokenRequired bool `json:"setup_token_required"`
+	// SetupLocked means the users table is empty and this process is
+	// public, but FORGE_SETUP_TOKEN was not set. Nobody can claim the
+	// owner account until the operator sets that value and restarts.
+	SetupLocked bool `json:"setup_locked"`
 }
 
 func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
@@ -195,7 +214,60 @@ func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to read auth status")
 		return
 	}
-	writeJSON(w, http.StatusOK, authStatusResponse{BootstrapRequired: n == 0})
+	required := s.setupTokenRequired()
+	locked := n == 0 && required && strings.TrimSpace(s.SetupToken) == ""
+	writeJSON(w, http.StatusOK, authStatusResponse{
+		BootstrapRequired:  n == 0,
+		SignupOpen:         (n == 0 && !locked) || (n > 0 && s.AllowSignup),
+		SetupTokenRequired: n == 0 && required && !locked,
+		SetupLocked:        locked,
+	})
+}
+
+// setupTokenRequired is true when a stranger could reach the create-owner
+// form. Loopback development (the default public base) stays open so a
+// local first run does not need a token. Setting the token always
+// enforces it, including on loopback.
+func (s *Server) setupTokenRequired() bool {
+	if strings.TrimSpace(s.SetupToken) != "" || s.PublicBind {
+		return true
+	}
+	return publicOriginIsRemote(s.PublicBase)
+}
+
+func publicOriginIsRemote(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	host := strings.Trim(strings.ToLower(u.Hostname()), "[]")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip == nil || !ip.IsLoopback()
+}
+
+func setupTokenMatches(presented, want string) bool {
+	// Hash both sides so a short or empty guess does not return early
+	// on length, and so the comparison does not branch on the secret.
+	sum := func(v string) [32]byte { return sha256.Sum256([]byte(v)) }
+	got := sum(presented)
+	need := sum(want)
+	return subtle.ConstantTimeCompare(got[:], need[:]) == 1
+}
+
+func (s *Server) authorizeFirstOwner(presented string) (int, string) {
+	if !s.setupTokenRequired() {
+		return 0, ""
+	}
+	if strings.TrimSpace(s.SetupToken) == "" {
+		return http.StatusForbidden, "public setup is locked until FORGE_SETUP_TOKEN is set"
+	}
+	if !setupTokenMatches(presented, s.SetupToken) {
+		return http.StatusUnauthorized, "invalid setup token"
+	}
+	return 0, ""
 }
 
 func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
@@ -219,6 +291,11 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	hash, err := store.HashPassword(req.Password)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if status, msg := s.authorizeFirstOwner(req.SetupToken); status != 0 {
+		writeError(w, status, msg)
 		return
 	}
 
@@ -253,11 +330,10 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) signup(w http.ResponseWriter, r *http.Request) {
-	// Sign-up creates an operator with their own owner_id. Projects
-	// created after this session belong only to that user. This is
-	// still local identity (Phase 3), not team roles (later).
-	// Open registration is acceptable on loopback; do not keep it if
-	// the API is later published without an invite gate.
+	// The first password account is the owner bootstrap. After that,
+	// signup is closed unless AllowSignup is set. The GitHub allowlist
+	// does not cover this route: a stranger who can reach the API could
+	// otherwise create an operator and deploy on this host.
 	if s.Auth == nil {
 		writeError(w, http.StatusInternalServerError, "auth store is not configured")
 		return
@@ -293,6 +369,19 @@ func (s *Server) signup(w http.ResponseWriter, r *http.Request) {
 		s.logger().Error("signup count failed", "err", err)
 		writeError(w, http.StatusInternalServerError, "failed to create account")
 		return
+	}
+	if n > 0 && !s.AllowSignup {
+		// 403 before the username is checked so this is not a
+		// username oracle. The first owner still uses this route
+		// when the users table is empty.
+		writeError(w, http.StatusForbidden, "account registration is closed")
+		return
+	}
+	if n == 0 {
+		if status, msg := s.authorizeFirstOwner(req.SetupToken); status != 0 {
+			writeError(w, status, msg)
+			return
+		}
 	}
 
 	var u store.User
@@ -401,6 +490,18 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, authUserResponse{ID: actor.UserID, Username: actor.Username})
 }
 
+// sessionCookieSecure is true when the browser will only see this
+// session over HTTPS. That is either the API terminating TLS, or the
+// public dashboard origin being https while Caddy terminates TLS in
+// front of a loopback API. Local http://127.0.0.1 stays unset so the
+// dev login cookie is still stored.
+func (s *Server) sessionCookieSecure() bool {
+	if s.SecureCookies {
+		return true
+	}
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(s.PublicBase)), "https://")
+}
+
 func (s *Server) issueSession(ctx context.Context, w http.ResponseWriter, r *http.Request, u store.User) (string, error) {
 	// One HttpOnly cookie name for the browser. A new login or signup
 	// replaces it. The previous token presented on this request is
@@ -425,7 +526,7 @@ func (s *Server) issueSession(ctx context.Context, w http.ResponseWriter, r *htt
 		MaxAge:   int(7 * 24 * time.Hour / time.Second),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   s.SecureCookies,
+		Secure:   s.sessionCookieSecure(),
 	})
 	return raw, nil
 }

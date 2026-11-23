@@ -47,6 +47,9 @@ type Config struct {
 	// CaddyAdminURL is the loopback Caddy admin API (POST /load).
 	// The worker updates routes here; it does not exec inside Caddy.
 	CaddyAdminURL string
+	// CaddyAdminBind is written into the generated Caddyfile. Empty
+	// keeps the Compose default. The VM installer sets 127.0.0.1:2019.
+	CaddyAdminBind string
 
 	// CaddyUpstreamHost is how Caddy (in Compose) reaches published
 	// app ports on the Docker host. Docker Desktop provides
@@ -71,6 +74,14 @@ type Config struct {
 	MaxInflightPerNode  int
 	LogRetentionDays    int
 	AllowPublicBind     bool
+	// AllowSignup reopens POST /auth/signup after the first owner
+	// exists. Default false. The GitHub allowlist is a separate gate.
+	AllowSignup bool
+	// SetupToken is required to create the first owner when the
+	// dashboard origin is not loopback, or whenever it is set.
+	// The Next.js rewrite calls the API from 127.0.0.1, so a source-IP
+	// check cannot tell a stranger on the public site from the operator.
+	SetupToken string
 
 	// NodeName is which worker this process claims (default "local").
 	// NodeToken is the one-time join token except for the reserved local node.
@@ -188,13 +199,14 @@ func common() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	return Config{
+	cfg := Config{
 		DatabaseURL:          os.Getenv("FORGE_DATABASE_URL"),
 		RedisURL:             os.Getenv("FORGE_REDIS_URL"),
 		WorkspaceDir:         getenv("FORGE_WORKSPACE_DIR", ""),
 		WorkspaceMaxBytes:    getenvInt64("FORGE_WORKSPACE_MAX_BYTES", DefaultWorkspaceMaxBytes),
 		BuildCache:           buildCacheEnabled(getenv("FORGE_BUILD_CACHE", "")),
 		CaddyAdminURL:        getenv("FORGE_CADDY_ADMIN_URL", "http://127.0.0.1:2019"),
+		CaddyAdminBind:       getenv("FORGE_CADDY_ADMIN_BIND", ""),
 		CaddyUpstreamHost:    getenv("FORGE_CADDY_UPSTREAM_HOST", "host.docker.internal"),
 		ProxyPublicBase:      getenv("FORGE_PROXY_PUBLIC_BASE", "http://127.0.0.1:9080"),
 		TLSCertFile:          getenv("FORGE_TLS_CERT_FILE", ""),
@@ -206,6 +218,8 @@ func common() (Config, error) {
 		MaxInflightPerNode:   getenvInt("FORGE_MAX_INFLIGHT_PER_NODE", DefaultMaxInflightPerNode),
 		LogRetentionDays:     getenvInt("FORGE_LOG_RETENTION_DAYS", DefaultLogRetentionDays),
 		AllowPublicBind:      getenv("FORGE_ALLOW_PUBLIC_BIND", "") == "1",
+		AllowSignup:          envBool("FORGE_ALLOW_SIGNUP"),
+		SetupToken:           strings.TrimSpace(os.Getenv("FORGE_SETUP_TOKEN")),
 		NodeName:             getenv("FORGE_NODE_NAME", DefaultNodeName),
 		NodeToken:            getenv("FORGE_NODE_TOKEN", ""),
 		NodeAdvertiseHost:    getenv("FORGE_NODE_ADVERTISE_HOST", ""),
@@ -217,7 +231,11 @@ func common() (Config, error) {
 		AppsDomain:           appsDomain,
 		ControlHost:          controlHost,
 		DashboardUpstream:    upstream,
-	}, nil
+	}
+	if cfg.SetupToken != "" && len(cfg.SetupToken) < 16 {
+		return Config{}, fmt.Errorf("FORGE_SETUP_TOKEN must be at least 16 characters")
+	}
+	return cfg, nil
 }
 
 // parseGitHubAllowedUserIDs splits a comma-separated list of numeric
@@ -362,6 +380,17 @@ func validateBind(cfg Config) error {
 		return fmt.Errorf("FORGE_API_ADDR %q binds every interface; keep loopback or set FORGE_ALLOW_PUBLIC_BIND=1", cfg.Addr)
 	}
 	return nil
+}
+
+// envBool accepts the usual operator spellings. Anything else,
+// including empty, is false so a public host does not opt in by accident.
+func envBool(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 // TLSEnabled is true when the API will call ListenAndServeTLS.

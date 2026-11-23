@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -135,7 +136,27 @@ func (HostDocker) Build(ctx context.Context, dir, image, kind string, env []EnvP
 	if err != nil {
 		return log, fmt.Errorf("docker build: %s", truncate(log, 400))
 	}
+	// A Dockerfile can force --platform=linux/amd64 and still exit 0
+	// when emulation is installed. The resulting image will not run
+	// on an Ampere host. Refuse it before the container is started.
+	arch, aerr := imageArch(ctx, image)
+	if aerr != nil {
+		return log, aerr
+	}
+	if arch != runtime.GOARCH {
+		return log, fmt.Errorf("image is linux/%s but this worker is linux/%s. Use a base image that publishes linux/%s and remove any --platform pin for a different architecture", arch, runtime.GOARCH, runtime.GOARCH)
+	}
 	return log, nil
+}
+
+func imageArch(ctx context.Context, image string) (string, error) {
+	cmd := exec.CommandContext(ctx, "docker", "image", "inspect", "-f", "{{.Architecture}}", image)
+	out, err := cmd.CombinedOutput()
+	arch := strings.TrimSpace(string(out))
+	if err != nil || arch == "" {
+		return "", fmt.Errorf("docker image inspect architecture: %s", truncate(string(out), 200))
+	}
+	return arch, nil
 }
 
 // ImageBytes is the image's reported Size after a successful build.

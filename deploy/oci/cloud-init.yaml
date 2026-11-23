@@ -1,0 +1,21 @@
+#cloud-config
+# First boot only. Installs Docker and leaves Forge itself uninstalled.
+# The operator copies the repository and the production env file after SSH.
+# This file must not contain API keys, database passwords, or GitHub secrets.
+
+package_update: true
+packages:
+  - ca-certificates
+  - docker.io
+  - git
+  - unattended-upgrades
+
+groups:
+  - docker
+
+runcmd:
+  - systemctl enable --now docker
+  - ufw allow OpenSSH
+  - ufw allow 80/tcp
+  - ufw allow 443/tcp
+  - ufw --force enable

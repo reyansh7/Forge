@@ -202,3 +202,28 @@ func TestBuildCacheDefaultsOn(t *testing.T) {
 		t.Fatal("FORGE_BUILD_CACHE=off must force a build")
 	}
 }
+
+func TestAllowSignupDefaultsClosed(t *testing.T) {
+	t.Setenv("FORGE_DATABASE_URL", "postgres://forge:forge@127.0.0.1:5432/forge?sslmode=disable")
+	t.Setenv("FORGE_REDIS_URL", "redis://127.0.0.1:6379/0")
+	t.Setenv("FORGE_ALLOW_SIGNUP", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AllowSignup {
+		t.Fatal("empty FORGE_ALLOW_SIGNUP must keep registration closed")
+	}
+	t.Setenv("FORGE_ALLOW_SIGNUP", "yes")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.AllowSignup {
+		t.Fatal("FORGE_ALLOW_SIGNUP=yes must reopen password registration")
+	}
+	t.Setenv("FORGE_SETUP_TOKEN", "short")
+	if _, err := Load(); err == nil {
+		t.Fatal("a short FORGE_SETUP_TOKEN must be rejected")
+	}
+}

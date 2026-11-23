@@ -45,6 +45,11 @@ type Caddy struct {
 	// host.docker.internal:3000. It is not an application container.
 	ControlHost     string
 	ControlUpstream string
+	// AdminBind is the address written into the generated Caddyfile.
+	// Empty keeps 0.0.0.0:2019, which Compose publishes only on
+	// 127.0.0.1. A host-installed Caddy on the VM must set
+	// 127.0.0.1:2019 so a config reload cannot listen on every interface.
+	AdminBind string
 }
 
 // DomainSource is the Caddy → application_domains boundary.
@@ -59,6 +64,28 @@ func (c Caddy) client() *http.Client {
 	return &http.Client{Timeout: 5 * time.Second}
 }
 
+// AdminBindLine is the host:port placed on Caddy's admin listener.
+// Empty means 0.0.0.0:2019, which local Compose publishes only on
+// loopback. The value is written into a Caddyfile, so whitespace and
+// braces are rejected rather than interpolated.
+func AdminBindLine(bind string) (string, error) {
+	bind = strings.TrimSpace(bind)
+	if bind == "" {
+		return "0.0.0.0:2019", nil
+	}
+	if strings.ContainsAny(bind, " \t\r\n{}") {
+		return "", fmt.Errorf("caddy admin bind contains whitespace or a block marker")
+	}
+	host, port, err := net.SplitHostPort(bind)
+	if err != nil || host == "" || port == "" {
+		return "", fmt.Errorf("caddy admin bind must be host:port")
+	}
+	if _, err := strconv.Atoi(port); err != nil {
+		return "", fmt.Errorf("caddy admin bind port is not a number")
+	}
+	return bind, nil
+}
+
 func (c Caddy) Apply(ctx context.Context, live []store.Deployment) error {
 	var domains []store.ApplicationDomain
 	if c.Domains != nil {
@@ -69,6 +96,11 @@ func (c Caddy) Apply(ctx context.Context, live []store.Deployment) error {
 		}
 	}
 	body := RenderCaddyfile(c.UpstreamHost, live, routableDomains(domains, c.AppsDomain))
+	line, err := AdminBindLine(c.AdminBind)
+	if err != nil {
+		return err
+	}
+	body = bytes.ReplaceAll(body, []byte("admin 0.0.0.0:2019"), []byte("admin "+line))
 	if site := controlPlaneSite(c.AppsDomain, c.ControlHost, c.ControlUpstream); site != "" {
 		body = append(body, []byte(site)...)
 	}

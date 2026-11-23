@@ -108,9 +108,22 @@ type Server struct {
 	ProxyPublicBase string
 	// Limits is Phase 5 operator quotas. Zero fields use defaults.
 	Limits Limits
-	// SecureCookies is set when the API serves TLS so forge_session
-	// is not sent on plaintext HTTP.
+	// SecureCookies is set when the API itself calls ListenAndServeTLS.
+	// Operator status reports this. It is not "the public site is HTTPS".
 	SecureCookies bool
+	// AllowSignup permits password registration after the first owner
+	// exists. The default is false: a public dashboard must not let a
+	// stranger create another operator. GitHub enrollment stays on the
+	// numeric allowlist, which this flag does not widen.
+	AllowSignup bool
+	// SetupToken is the operator's one-time secret for creating the
+	// first owner. It is never written to logs or JSON responses.
+	SetupToken string
+	// PublicBind is true when FORGE_ALLOW_PUBLIC_BIND=1. Together with
+	// a non-loopback PublicBase, it means first-owner creation needs
+	// SetupToken. The dashboard proxy is loopback, so RemoteAddr is
+	// not proof of who clicked the form.
+	PublicBind bool
 	// Schemas lists applied migration filenames for GET /operator/status.
 	Schemas SchemaLister
 

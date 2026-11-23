@@ -155,8 +155,20 @@ export type AuthSession = {
   user: AuthUser;
 };
 
-export function authStatus(): Promise<{ bootstrap_required: boolean }> {
-  return apiFetch("/forge-api/auth/status").then((r) => parse<{ bootstrap_required: boolean }>(r));
+export function authStatus(): Promise<{
+  bootstrap_required: boolean;
+  signup_open: boolean;
+  setup_token_required: boolean;
+  setup_locked: boolean;
+}> {
+  return apiFetch("/forge-api/auth/status").then((r) =>
+    parse<{
+      bootstrap_required: boolean;
+      signup_open: boolean;
+      setup_token_required: boolean;
+      setup_locked: boolean;
+    }>(r),
+  );
 }
 
 export async function bootstrap(username: string, password: string): Promise<AuthSession> {
@@ -168,12 +180,17 @@ export async function bootstrap(username: string, password: string): Promise<Aut
   }).then((r) => parse<AuthSession>(r));
 }
 
-export async function signup(username: string, password: string, password_confirm: string): Promise<AuthSession> {
+export async function signup(
+  username: string,
+  password: string,
+  password_confirm: string,
+  setup_token = "",
+): Promise<AuthSession> {
   await dropBrowserSession();
   return apiFetch("/forge-api/auth/signup", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password, password_confirm }),
+    body: JSON.stringify({ username, password, password_confirm, setup_token }),
   }).then((r) => parse<AuthSession>(r));
 }
 

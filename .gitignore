@@ -37,3 +37,6 @@ Desktop.ini
 # Phase 5 local secrets and SQL dumps (never commit)
 .forge/
 backups/
+
+# Terraform provider cache. The lock file stays.
+.terraform/

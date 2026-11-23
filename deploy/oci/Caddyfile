@@ -1,0 +1,16 @@
+# Host Caddy for the VM. The worker replaces the site blocks on each
+# healthy release. Admin stays on loopback. FORGE_CADDY_ADMIN_BIND must
+# be 127.0.0.1:2019 or the next reload will publish admin again.
+{
+	admin 127.0.0.1:2019
+	auto_https off
+}
+
+:80 {
+	respond "Forge proxy: no live deployment at this path" 404
+}
+
+:443 {
+	tls internal
+	respond "Forge proxy: no live deployment at this path" 404
+}

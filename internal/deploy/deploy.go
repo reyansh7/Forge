@@ -504,6 +504,9 @@ func (h Handler) runBuild(ctx context.Context, d *store.Deployment, app store.Ap
 	if err := detect.RejectInvalidExpose(buildDir); err != nil {
 		return detect.Result{}, h.fail(ctx, *d, store.StatusDetecting, withEnvDoctor(buildDir, env, err))
 	}
+	if err := detect.RejectForeignPlatform(buildDir); err != nil {
+		return detect.Result{}, h.fail(ctx, *d, store.StatusDetecting, withEnvDoctor(buildDir, env, err))
+	}
 	h.log().Info("detect complete",
 		"deployment_id", d.ID,
 		"kind", detected.Kind,

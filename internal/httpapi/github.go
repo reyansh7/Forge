@@ -197,7 +197,7 @@ func (s *Server) githubLogin(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   int(10 * time.Minute / time.Second),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   s.SecureCookies,
+		Secure:   s.sessionCookieSecure(),
 	})
 	http.Redirect(w, r, s.githubAuthorizeURL(nonce), http.StatusFound)
 }

@@ -103,6 +103,7 @@ func run(log *slog.Logger) error {
 		Runner:  runtime.HostDocker{},
 		Router: proxy.Caddy{
 			AdminURL:        cfg.CaddyAdminURL,
+			AdminBind:       cfg.CaddyAdminBind,
 			UpstreamHost:    cfg.CaddyUpstreamHost,
 			Domains:         pg,
 			AppsDomain:      cfg.AppsDomain,

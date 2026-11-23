@@ -195,3 +195,17 @@ func TestPlatformHostsStayOffUntilZoneIsSet(t *testing.T) {
 		t.Fatal(site)
 	}
 }
+
+func TestAdminBindLineRejectsInjection(t *testing.T) {
+	line, err := AdminBindLine("")
+	if err != nil || line != "0.0.0.0:2019" {
+		t.Fatalf("default = %q %v", line, err)
+	}
+	line, err = AdminBindLine("127.0.0.1:2019")
+	if err != nil || line != "127.0.0.1:2019" {
+		t.Fatalf("loopback = %q %v", line, err)
+	}
+	if _, err := AdminBindLine("127.0.0.1:2019\n:80"); err == nil {
+		t.Fatal("newline must not enter the Caddyfile")
+	}
+}
