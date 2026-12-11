@@ -235,3 +235,35 @@ func TestPruneUsesRetention(t *testing.T) {
 		t.Fatalf("pruned before %v, want %v", st.pruned, want)
 	}
 }
+
+// Two workers can share one Docker daemon (the supported local lab). The
+// other worker's containers are not suspicious and must not raise warnings
+// on every tick; a container that claims THIS node but fails the check must.
+func TestOtherNodesContainersAreSkippedQuietly(t *testing.T) {
+	var logs strings.Builder
+	st := &fakeStore{live: []store.Deployment{{ID: depA, NodeID: thisNode, ContainerID: idA}}}
+	dk := &fakeDocker{
+		labelled: []runtime.LabelledContainer{
+			{ID: idA, DeploymentID: depA, NodeID: thisNode},
+			{ID: idOther, DeploymentID: depOther, NodeID: otherNode}, // the other worker's, legitimately
+		},
+		usage: []runtime.ContainerUsage{reading(idA, 100)},
+	}
+	sm := newSampler(dk, st)
+	sm.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	if n, err := sm.Once(context.Background(), 30*time.Second); err != nil || n != 1 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("a legitimate other-node container logged: %s", logs.String())
+	}
+
+	// Now a container that claims this node but is not the row's container.
+	dk.labelled = append(dk.labelled, runtime.LabelledContainer{ID: idEvil, DeploymentID: depA, NodeID: thisNode})
+	if _, err := sm.Once(context.Background(), 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), "cross-check") || strings.Contains(logs.String(), depA) {
+		t.Fatalf("want a count-only cross-check warning, got: %q", logs.String())
+	}
+}

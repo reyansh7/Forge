@@ -84,10 +84,16 @@ func (s Sampler) Once(ctx context.Context, every time.Duration) (int, error) {
 	var ids []string
 	rejected := 0
 	for _, c := range labelled {
+		// Another worker on the same Docker daemon (the local lab runs two)
+		// labels its containers with its own node id. They are its to
+		// sample, not suspicious, so skip them without a warning.
+		if c.NodeID != s.NodeID {
+			continue
+		}
 		d, ok := mine[c.DeploymentID]
 		// The id check is what defeats a spoofed label: the label names
 		// a deployment, the row says which container that deployment owns.
-		if !ok || c.NodeID != s.NodeID || d.ContainerID != c.ID {
+		if !ok || d.ContainerID != c.ID {
 			rejected++
 			continue
 		}
