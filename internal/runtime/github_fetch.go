@@ -139,7 +139,11 @@ func gitAuthEnv(token string) []string {
 	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
 	return append(env,
 		"GIT_CONFIG_COUNT=1",
-		"GIT_CONFIG_KEY_0=http.extraHeader",
+		// Scoped to GitHub on purpose. repository_url is editable and the
+		// token follows the application's binding, so an unscoped
+		// http.extraHeader would hand it to whatever server the URL names.
+		// git matches this key by scheme and host.
+		"GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader",
 		"GIT_CONFIG_VALUE_0=Authorization: Basic "+basic,
 	)
 }
