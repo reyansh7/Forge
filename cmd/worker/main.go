@@ -26,6 +26,7 @@ import (
 	"github.com/reyansh7/Forge/internal/schedule"
 	"github.com/reyansh7/Forge/internal/secrets"
 	"github.com/reyansh7/Forge/internal/store"
+	"github.com/reyansh7/Forge/internal/usage"
 	"github.com/reyansh7/Forge/internal/worker"
 )
 
@@ -94,6 +95,20 @@ func run(log *slog.Logger) error {
 	}
 
 	go heartbeatNode(ctx, log, pg, node.ID, cfg.NodeAdvertiseHost)
+
+	// Increment 7.17: measure the containers this node started. It only
+	// reads Docker and writes samples; a failed tick is logged and skipped,
+	// so it cannot affect a deploy. FORGE_USAGE_SAMPLE_EVERY=off disables it.
+	if cfg.UsageSampleEvery > 0 {
+		go usage.Run(ctx, usage.Sampler{
+			Log:       log,
+			Docker:    runtime.HostDocker{},
+			Store:     pg,
+			NodeID:    node.ID,
+			Retention: cfg.UsageRetention,
+			Now:       time.Now,
+		}, cfg.UsageSampleEvery)
+	}
 
 	deployHandler := deploy.Handler{
 		Log:     log,
