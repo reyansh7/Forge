@@ -228,6 +228,11 @@ func (h Handler) runPipeline(ctx context.Context, d store.Deployment, app store.
 	spec := detect.Result{Port: detect.DefaultPort, PortSource: "forge_default"}
 	if rollback {
 		stage("rollback")
+		// Detection does not run, so what it learned about this image
+		// comes from the row, which copied it from the source.
+		if d.ListenPort > 0 {
+			spec = detect.Result{Port: d.ListenPort, PortSource: d.PortSource, Runtime: d.RuntimeType}
+		}
 		if err := h.runRollback(ctx, &d); err != nil {
 			return err
 		}
