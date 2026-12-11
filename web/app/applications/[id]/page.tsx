@@ -63,6 +63,7 @@ import {
 } from "../../status";
 import type { WorkerNode } from "../../api";
 import { GitHubBinding } from "../../github-binding";
+import { UsagePanel } from "../../usage-panel";
 
 const TABS = [
   { id: "overview", label: "Overview" },
@@ -812,6 +813,8 @@ export default function ApplicationPage() {
           </div>
 
           <GitHubBinding applicationId={id} />
+
+          <UsagePanel applicationId={id} />
 
           <div className="card">
             <h2>{pending ? "Current attempt" : "Latest attempt"}</h2>
