@@ -86,3 +86,19 @@ cd web && node node_modules/typescript/bin/tsc --noEmit && node --test --experim
 1. Review and accept (or change) ADR 0003 and the checkpoint.
 2. Say whether to merge `fix/health-baseline` first, and the order for `feat/7.17-usage-telemetry`.
 3. Authorize 7.18. Not started.
+
+## Added after an independent review
+
+- `container_id` is written in one place (`deploy.go:283`, from `Instance.ContainerID`), and both
+  `RunLimited` and `RunJoinedLimited` return the full 64-hex id from `docker run -d`, which is what the
+  sampler compares against `docker ps --no-trunc`. `startContainer` is the only caller that creates a
+  container; restart goes through the normal deploy pipeline. So every Forge-started container is labelled.
+- `staticcheck ./...`: the same 7 non-test findings as the baseline, none in 7.17 files.
+- `gofmt` on the committed (LF) blobs of every Go file changed on this branch: no differences. The working
+  copies are CRLF on this machine, so a local `gofmt -l` is not a valid check here.
+- Offered, not done: add `./internal/usage/` to the race step in `.github/workflows/ci.yml`, which lists packages explicitly.
+- Leftovers in `forge_test` from the end-to-end runs: 3 `e2e-*` node rows and 3 test users, no SQL run to remove them.
+- Session housekeeping: Docker engine restarted once and exited the Compose containers with 255; `golang:1.25`
+  was pulled; a temporary `forge-app-...717` image was built and removed; one `git stash`/`pop` round trip
+  (checked intact); `forge-caddy-1` untouched; Docker Desktop left running; Compose postgres and redis stopped.
+

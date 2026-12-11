@@ -412,10 +412,12 @@ The previous container is kept until every required service is live (migration 0
   `go test ./... -count=1 -v` gave 500 passed, 0 failed, 10 skipped (nine
   Windows-symlink tests that pass in Linux, one opt-in acceptance test). The
   backup restore round trip ran too (see `docs/audit/HEALTH_REPORT.md`).
-- [ ] Run race checks with a compatible 64-bit C compiler: installed GCC cannot
-  compile 64-bit code. A `golang:1.22` container run of `go test -race ./...`
-  passed at commit 5c9558b, but its Postgres and Redis tests skip there, and it
-  has not been run on a later commit. Still open until run with the services.
+- [x] Run race checks with a compatible 64-bit C compiler: installed GCC cannot
+  compile 64-bit code, so the race detector runs in a `golang:1.25` container
+  (`go test -race -p 2 -count=1`, package groups one at a time, with Postgres
+  `forge_test` and Redis reachable). Passed with no data race on the 7.17 branch
+  head; an earlier run on `golang:1.22` at 5c9558b skipped the Postgres tests.
+  See `docs/audit/HEALTH_REPORT.md` and `docs/audit/CHECKPOINT_7.17.md`.
 - [ ] Verify actual process crashes and a real GitHub push end to end. Docker
   Desktop and a public webhook test environment were unavailable.
 
@@ -463,11 +465,11 @@ Authorized in chat as the first of the remaining Phase 7 increments. The doctor 
 
 Verified by `go test ./internal/detect/ ./internal/githubapi/ ./internal/deploy/ -count=1` and `go vet` on those packages. No live deploy was run.
 
-### Increment 7.17 — container usage telemetry (COMPLETE, checkpoint pending)
+### Increment 7.17 — container usage telemetry (IMPLEMENTED, checkpoint pending)
 
 Authorized in chat as the first of increments 7.17–7.24 (Autopilot and Trust Layer). Plan: `docs/audit/PLAN_7.17.md`. The worker samples CPU, memory and process count of the live containers it started, every 30 seconds, with `docker stats`; containers are identified by Forge-set Docker labels that are cross-checked against the deployment row, never trusted alone. Samples are kept for 7 days. An owner-only read route and a read-only dashboard panel show them. 7.17 only measures: it changes no limit and recommends nothing (7.18). Adds one migration (0026) and a `--label` set on `docker run`, so containers started before this change have no labels and are not sampled until their application redeploys.
 
-Verified by the commands in `docs/audit/CHECKPOINT_7.17.md`. Waiting for the owner's checkpoint review; 7.18 is not started.
+Unit, Postgres integration and race tests pass, and a real labelled container was sampled end to end with a throwaway test. NOT VERIFIED: a full deploy through the real API, worker and Caddy, and the dashboard card in a browser (commands in `docs/audit/CHECKPOINT_7.17.md`). Waiting for the owner's checkpoint review; 7.18 is not started.
 
 ### Remaining capabilities (do not implement the list at once)
 
