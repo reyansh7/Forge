@@ -1,0 +1,162 @@
+package store
+
+import (
+	"context"
+	"testing"
+	"time"
+)
+
+// usageFixture is one operator with one deployment on one node: the
+// smallest graph a usage sample can hang from.
+type usageFixture struct {
+	owner      User
+	projectID  string
+	appID      string
+	deployment Deployment
+	nodeID     string
+}
+
+func newUsageFixture(t *testing.T, pg *Postgres) usageFixture {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	owner := operatorForTest(t, pg)
+	project, err := pg.CreateProject(ctx, owner.ID, ProjectInput{
+		Name:          "usage-" + time.Now().UTC().Format("20060102T150405.000000000"),
+		RepositoryURL: SampleHelloURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pg.db.ExecContext(context.Background(), `DELETE FROM projects WHERE id = $1::uuid`, project.ID)
+	})
+	apps, err := pg.ListApplicationsByProject(ctx, project.ID)
+	if err != nil || len(apps) == 0 {
+		t.Fatalf("applications = %d, err = %v", len(apps), err)
+	}
+	dep, err := pg.CreateDeploymentIn(ctx, apps[0].ID, EnvProduction)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, _, err := pg.CreateNode(ctx, "usage-"+time.Now().UTC().Format("150405000000"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pg.db.ExecContext(context.Background(), `DELETE FROM nodes WHERE id = $1::uuid`, node.ID)
+	})
+	return usageFixture{owner: owner, projectID: project.ID, appID: apps[0].ID, deployment: dep, nodeID: node.ID}
+}
+
+func (f usageFixture) sample(at time.Time) UsageSample {
+	return UsageSample{
+		DeploymentID: f.deployment.ID, NodeID: f.nodeID, SampledAt: at,
+		CPUMillis: 480, MemUsedBytes: 64 << 20, MemLimitBytes: 256 << 20, Pids: 12,
+	}
+}
+
+func TestUsageSamplesRoundTripForOwnerOnly(t *testing.T) {
+	pg := postgresForTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	f := newUsageFixture(t, pg)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := pg.InsertUsageSamples(ctx, []UsageSample{f.sample(now.Add(-30 * time.Second)), f.sample(now)}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := pg.ListUsage(ctx, f.owner.ID, f.appID, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].SampledAt.After(got[1].SampledAt) {
+		t.Fatalf("owner got %d samples (want 2, oldest first): %+v", len(got), got)
+	}
+	if got[1].CPUMillis != 480 || got[1].MemUsedBytes != 64<<20 || got[1].MemLimitBytes != 256<<20 || got[1].Pids != 12 {
+		t.Fatalf("values did not round-trip: %+v", got[1])
+	}
+
+	// Another operator asking for this application's samples must get
+	// nothing, not an error that proves the application exists.
+	stranger := operatorForTest(t, pg)
+	other, err := pg.ListUsage(ctx, stranger.ID, f.appID, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(other) != 0 {
+		t.Fatalf("a different owner read %d samples", len(other))
+	}
+}
+
+// Two workers that share a node name sample the same container in the
+// same bucket. The second insert must not double the series.
+func TestUsageDuplicateBucketIsIgnored(t *testing.T) {
+	pg := postgresForTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	f := newUsageFixture(t, pg)
+
+	at := time.Now().UTC().Truncate(time.Second)
+	if err := pg.InsertUsageSamples(ctx, []UsageSample{f.sample(at)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.InsertUsageSamples(ctx, []UsageSample{f.sample(at)}); err != nil {
+		t.Fatalf("duplicate bucket must be ignored, got %v", err)
+	}
+	got, _ := pg.ListUsage(ctx, f.owner.ID, f.appID, at.Add(-time.Minute))
+	if len(got) != 1 {
+		t.Fatalf("samples = %d, want 1", len(got))
+	}
+}
+
+func TestUsageRefusesImpossibleValues(t *testing.T) {
+	pg := postgresForTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	f := newUsageFixture(t, pg)
+
+	bad := f.sample(time.Now().UTC())
+	bad.MemUsedBytes = -1
+	if err := pg.InsertUsageSamples(ctx, []UsageSample{bad}); err == nil {
+		t.Fatal("a negative memory reading was stored")
+	}
+	bad = f.sample(time.Now().UTC())
+	bad.CPUMillis = -5
+	if err := pg.InsertUsageSamples(ctx, []UsageSample{bad}); err == nil {
+		t.Fatal("a negative cpu reading was stored")
+	}
+}
+
+func TestUsagePruneKeepsRecentAndDeletingProjectCascades(t *testing.T) {
+	pg := postgresForTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	f := newUsageFixture(t, pg)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	old := now.Add(-8 * 24 * time.Hour)
+	if err := pg.InsertUsageSamples(ctx, []UsageSample{f.sample(old), f.sample(now)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.PruneUsage(ctx, now.Add(-7*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := pg.ListUsage(ctx, f.owner.ID, f.appID, old.Add(-time.Hour))
+	if len(got) != 1 || !got[0].SampledAt.Equal(now) {
+		t.Fatalf("after prune: %+v, want only the recent sample", got)
+	}
+
+	if err := pg.DeleteProject(ctx, f.projectID, f.owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := pg.db.QueryRowContext(ctx, `SELECT count(*) FROM container_usage_samples WHERE deployment_id = $1::uuid`, f.deployment.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("%d samples outlived their project", n)
+	}
+}
