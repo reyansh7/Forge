@@ -195,7 +195,9 @@ to the repository). Say if you want them removed.
    lockfile only (`package.json` unchanged): `next` 15.5.25 to 15.5.29, `sharp` 0.35.4 to 0.35.6 and its
    platform binaries, `source-map-js` and `postcss` patch bumps. The critical advisory is gone. 2 remain
    (1 high, 1 moderate): `next` bundles `postcss@8.4.31`, and the only fix offered is `npm audit fix --force`,
-   a breaking change, so it was not run. Lockfile change awaits owner review before it is committed.
+   a breaking change, so it was not run. Lockfile committed after owner review. The 2 remaining advisories (1 high, 1 moderate, `next`'s bundled
+   `postcss@8.4.31`) are **accepted by the owner, pending an upstream `next` release**; `npm audit fix --force`
+   is not to be run.
 3. Medium: H6 (waiting on a dependency spends the recovery budget), H7 (route updates are not
    serialised), M2 (Deploy All enqueues before recording the saga), M3, M11 (see ANALYSIS.md).
 4. Medium: the control plane keeps `.forge/data.key` and backups under the OneDrive folder, so they sync
