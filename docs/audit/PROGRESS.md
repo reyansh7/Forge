@@ -35,7 +35,7 @@ Updated: 2026-12-12. Branch `fix/health-baseline` (from `main` at `fdde528`), he
 - Before 7.22 (RBAC): add wrong-owner 404 tests (3 of 66 routes have one).
 
 ## Hazards
-- `go test -race` cannot run natively (32-bit gcc). A `golang:1.22` container works; WSL has no Go.
+- `go test -race` cannot run natively (32-bit gcc). A `golang:1.25` container works (the 1.22 image refuses a `go 1.25.0` module); WSL has no Go.
 - Symlink tests skip on Windows; run them in Linux (command in the health report).
 - Windows host memory is tight (about 1 GB free during compiles): a full `go test ./...` once died with
   `cannot allocate memory`. Re-run, or use `-p 2`.

@@ -108,7 +108,7 @@ one read route.
 
 ```bash
 go build ./... && go vet ./... && go test ./... -count=1 -p 2
-go test -race -p 2 -count=1 ./internal/store/... ./internal/worker/... ./internal/runtime/... ./internal/httpapi/...   # in the golang:1.22 container, see HEALTH_REPORT
+go test -race -p 2 -count=1 ./internal/store/... ./internal/worker/... ./internal/runtime/... ./internal/httpapi/...   # in the golang:1.25 container, see HEALTH_REPORT
 govulncheck ./...            # expect the same 17 until the Go decision is made; no new ones
 cd web && npx tsc --noEmit
 docker compose up -d postgres redis

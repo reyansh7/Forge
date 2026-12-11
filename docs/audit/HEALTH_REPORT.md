@@ -94,7 +94,7 @@ Behaviour changes:
 Linux commands for the symlink tests:
 
 ```bash
-MSYS_NO_PATHCONV=1 docker run --rm -v "C:/Users/reyan/OneDrive/Desktop/Projects/Forge:/src:ro" -v forge-gomod:/go/pkg/mod -w /src golang:1.22 go test ./internal/runtime ./internal/deploy -run 'Symlink|WriteThrough|RefuseEscaping|ConfineRoot' -v -count=1
+MSYS_NO_PATHCONV=1 docker run --rm -v "C:/Users/reyan/OneDrive/Desktop/Projects/Forge:/src:ro" -v forge-gomod:/go/pkg/mod -w /src golang:1.25 go test ./internal/runtime ./internal/deploy -run 'Symlink|WriteThrough|RefuseEscaping|ConfineRoot' -v -count=1
 ```
 
 ## Env value limit (previously confirmed, now handled)
@@ -172,7 +172,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --add-host host.docker.internal:host-gateway 
   -v "C:/Users/reyan/OneDrive/Desktop/Projects/Forge:/src:ro" -v forge-gomod:/go/pkg/mod -w /src \
   -e FORGE_DATABASE_URL='postgres://forge:forge@host.docker.internal:15432/forge_test?sslmode=disable' \
   -e FORGE_REDIS_URL='redis://host.docker.internal:6379/0' \
-  golang:1.22 go test -race -count=1 ./...
+  golang:1.25 go test -race -count=1 ./...
 ```
 
 The `~/forge-wsl` clone's `origin` is the local Windows repo, so `git pull` fetched this branch's commits.
@@ -277,3 +277,43 @@ Because those module versions declare `go 1.25.0`, taking them forces the `go` l
 `go mod tidy`, `go build ./...`, `go vet ./...`, `go test ./... -count=1 -p 2`, integration tests with
 `docker compose up -d`, `go test -race` in a `golang:1.25` container, and `govulncheck ./...` expecting zero
 reachable findings. None of these has been run against a 1.25 `go.mod`.
+
+
+## Go 1.25 bump: applied (2026-12-12, owner-approved)
+
+Changed: `go.mod` (`go 1.22` to `go 1.25.0`; no `toolchain` line was added), `go.sum`, `.github/workflows/ci.yml`
+(`setup-go` `1.25.x`), `README.md` prerequisite, and the runnable `golang:` commands in this report and the
+7.17 plan (the `golang:1.22` image uses `GOTOOLCHAIN=local` and refuses a `go 1.25.0` module). Historical
+statements of what was run on `golang:1.22` were left as written.
+
+Module changes from `go get` + `go mod tidy`: `pgx/v5` 5.7.4 to 5.9.2, `golang.org/x/text` 0.21.0 to 0.41.0,
+`golang.org/x/sync` 0.10.0 to 0.22.0 (indirect), and two new indirect entries `github.com/kr/text` v0.2.0 and
+`github.com/rogpeppe/go-internal` v1.16.0. `golang.org/x/crypto` stays at v0.31.0.
+No Dockerfile changed: Forge has none of its own (`pack_dockerfile.go` generates recipes for user apps; the
+others are test fixtures).
+
+Verification, local toolchain `go1.26.7 windows/amd64`, Compose Postgres (`forge_test`) and Redis reachable:
+
+| Check | Before | After |
+|---|---|---|
+| `go build ./...`, `go vet ./...` | pass | pass |
+| `go test ./... -count=1 -p 2 -v` (counted `--- PASS/FAIL/SKIP`) | 500 / 0 / 10 | **500 / 0 / 10**, 16 packages ok |
+| `govulncheck ./...` reachable | 17 (14 stdlib + pgx + 2 x/text) | **14, all Go standard library** |
+
+The 14 left are fixed by Go **1.26.12**, which is a local toolchain install, not a repository change. I did not
+install it. After installing it, rerun `govulncheck ./...` expecting 0 reachable. govulncheck also lists 4
+vulnerabilities in imported packages and 23 in required modules that the code does not call (not counted).
+Not rerun on this commit: `go test -race` (last clean run was on `golang:1.22` before the bump; rerun on
+`golang:1.25` is NOT VERIFIED).
+
+### `deploy/oci/install-forge.sh`: NOT edited (owner decides when it is reviewed)
+
+Line 230 installs `golang-go` from apt. With `go 1.25.0` in `go.mod`, an older distro Go cannot build Forge
+(or, if it is 1.21+, tries to download a toolchain, which may fail offline or be blocked). Which Ubuntu the
+Oracle image uses was not checked, but the distro package is very likely below 1.25. Options: install a pinned
+tarball from go.dev with a verified SHA-256 for the right CPU architecture (preferred, reproducible), or set
+`GOTOOLCHAIN` deliberately and allow the download. Either is a design choice for the Oracle review step.
+
+### Offered, not done
+
+A `govulncheck` step in CI (CI has none today).
