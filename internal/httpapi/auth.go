@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	sessionCookieName = "forge_session"
+	sessionCookieName = store.SessionCookieName
 	loginMaxAttempts  = 10
 	loginWindow       = 10 * time.Minute
 )
