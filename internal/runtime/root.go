@@ -53,5 +53,14 @@ func ConfineRoot(cloneDir, root string) (string, error) {
 	if !st.IsDir() {
 		return "", fmt.Errorf("confine root: %s is not a directory", root)
 	}
+	// The check above compares text, while Stat follows links. A committed
+	// "apps -> /somewhere" passes both, so resolve it the way Docker will.
+	realBase, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return "", fmt.Errorf("confine root: %w", err)
+	}
+	if err := resolveInside(realBase, rel); err != nil {
+		return "", fmt.Errorf("confine root: root_directory: %w", err)
+	}
 	return full, nil
 }

@@ -451,6 +451,11 @@ func (h Handler) runBuild(ctx context.Context, d *store.Deployment, app store.Ap
 	if err := cleanup(work); err != nil {
 		return detect.Result{}, h.fail(ctx, *d, store.StatusDetecting, err)
 	}
+	// Before anything reads or writes the tree: a link out of it would
+	// redirect the worker's own file access.
+	if err := runtime.RefuseEscapingSymlinks(work); err != nil {
+		return detect.Result{}, h.fail(ctx, *d, store.StatusDetecting, err)
+	}
 	report, err := h.checkWorkspaceSize(work)
 	if report.Complete {
 		meas.workspaceKnown = true

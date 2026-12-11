@@ -3,6 +3,7 @@ package runtime
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -623,10 +624,21 @@ func writeExtraFiles(dir string, files map[string]string) error {
 }
 
 func writeIfAbsent(path, body string) error {
-	if _, err := os.Stat(path); err == nil {
+	// O_EXCL makes "absent" mean no directory entry at all. Stat follows
+	// links, so a dangling one looked absent and the write created its
+	// target.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
 		return nil
 	}
-	return os.WriteFile(path, []byte(body), 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(body)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }
 
 func validateImageName(name string) error {
