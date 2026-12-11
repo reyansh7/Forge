@@ -1,6 +1,6 @@
 # ADR 0002: Check the origin of state-changing requests
 
-Status: proposed (not committed). Date: 2026-12-11.
+Status: proposed. Date: 2026-12-11.
 
 ## Context
 Deployed apps are untrusted and are served from the dashboard's host on another port or a

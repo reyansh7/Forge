@@ -1,6 +1,6 @@
 # ADR 0001: Refuse repository symlinks that leave the workspace
 
-Status: proposed (not committed). Date: 2026-12-11.
+Status: proposed. Date: 2026-12-11.
 
 ## Context
 A repository can commit symlinks, and git recreates them on the worker host. Detection, the
