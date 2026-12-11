@@ -7,6 +7,7 @@ import {
   formatCores,
   isUsageWindow,
   memoryShare,
+  usageView,
 } from "./usage-state.ts";
 
 test("cpu is shown in cores from millicores, one core is 1.00", () => {
@@ -35,4 +36,13 @@ test("windows match the API allow-list and nothing else", () => {
 
 test("the empty state tells the owner why there may be no data", () => {
   assert.match(USAGE_EMPTY_NOTE, /redeploy/i);
+});
+
+test("the card is in exactly one of four states", () => {
+  assert.equal(usageView(null, ""), "loading");
+  assert.equal(usageView(null, "boom"), "error");
+  assert.equal(usageView([], ""), "empty");
+  assert.equal(usageView([{}], ""), "data");
+  // A failed refresh must not leave old numbers looking current.
+  assert.equal(usageView([{}], "boom"), "error");
 });

@@ -31,3 +31,12 @@ export function memoryShare(used: number, limit: number): number | null {
   if (limit <= 0) return null;
   return Math.round((used / limit) * 100);
 }
+
+export type UsageView = "loading" | "error" | "empty" | "data";
+
+/** Which of the card's four states to show. series is null until the first response. */
+export function usageView(series: readonly unknown[] | null, error: string): UsageView {
+  if (error) return "error";
+  if (series === null) return "loading";
+  return series.length === 0 ? "empty" : "data";
+}

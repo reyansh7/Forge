@@ -9,6 +9,7 @@ import {
   formatCores,
   isUsageWindow,
   memoryShare,
+  usageView,
   type UsageWindow,
 } from "./usage-state";
 
@@ -26,6 +27,7 @@ export function UsagePanel({ applicationId }: { applicationId: string }) {
   useEffect(() => {
     let cancelled = false;
     setError("");
+    setSeries(null); // a new window starts in the loading state, not with the old window's numbers
     void getApplicationUsage(applicationId, span)
       .then((r) => {
         if (!cancelled) setSeries(r.series);
@@ -38,6 +40,7 @@ export function UsagePanel({ applicationId }: { applicationId: string }) {
     };
   }, [applicationId, span]);
 
+  const view = usageView(series, error);
   return (
     <div className="card">
       <h2>Resource usage</h2>
@@ -56,10 +59,11 @@ export function UsagePanel({ applicationId }: { applicationId: string }) {
           ))}
         </select>
       </label>
-      {error ? <p className="error">{error}</p> : null}
-      {series && series.length === 0 ? <p className="muted">{USAGE_EMPTY_NOTE}</p> : null}
-      {series && series.length > 0 ? (
-        <table>
+      {view === "loading" ? <p className="muted">Loading usage...</p> : null}
+      {view === "error" ? <p className="error">{error}</p> : null}
+      {view === "empty" ? <p className="muted">{USAGE_EMPTY_NOTE}</p> : null}
+      {view === "data" && series ? (
+        <table className="env-table">
           <thead>
             <tr>
               <th>Release</th>
