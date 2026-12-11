@@ -35,6 +35,10 @@ type Resources struct {
 	MemoryMB  int
 	CPUMillis int
 	Pids      int
+
+	// Identity is not a limit. It names the deployment and node so the
+	// container gets Forge labels (see usage.go). Custom ignores it.
+	Identity Identity
 }
 
 // Validate rejects values outside the ceiling. Zero is the default,
