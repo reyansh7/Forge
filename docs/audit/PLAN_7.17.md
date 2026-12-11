@@ -178,3 +178,15 @@ merged; your call). Roughly six commits, tests in the same commit as the code: m
 2. Branch from `fix/health-baseline` or wait until it is merged?
 3. Should 7.17 include the wrong-owner 404 tests for the other routes? I say no: that is the prerequisite for
    7.22 and would widen this increment.
+
+## Deviations from this plan found while building
+
+- `container_usage_samples` has no `application_id` column. The application is reached through
+  `deployments`, which removes a denormalised value that could disagree with its deployment.
+- The sampler lives in a new package `internal/usage`, not `internal/worker`.
+- Container ids are compared, not names (stronger: only Forge ever records the id).
+- A container labelled with another node's id is skipped silently, because two workers can share one Docker
+  daemon. Only a container that claims this node and fails the check raises a warning (count only).
+- The API sends at most 288 points per release and summarises all raw samples.
+- A malformed query string is a 400 (`window=1h;x` would otherwise fall back to the default window).
+
