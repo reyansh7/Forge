@@ -7,18 +7,21 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/reyansh7/Forge/internal/testdb"
 )
 
 func TestDumpRestoreRoundTrip(t *testing.T) {
 	// Restore-tested exit criterion. Needs Compose Postgres (same as
 	// other store integration tests). Skip when the daemon is down.
-	if os.Getenv("FORGE_DATABASE_URL") == "" && os.Getenv("FORGE_BACKUP_TEST") == "" {
-		// Still run when the default local URL is reachable via docker.
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	dest := filepath.Join(t.TempDir(), "forge.sql")
 	url := strings.TrimSpace(os.Getenv("FORGE_DATABASE_URL"))
+	// With no URL the Compose fallback would dump the developer's database.
+	if err := testdb.Require(url); err != nil {
+		t.Skip("refusing to run: ", err)
+	}
 	if err := Dump(ctx, url, dest); err != nil {
 		t.Skip("postgres dump unavailable: ", err)
 	}
