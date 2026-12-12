@@ -238,7 +238,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /applications/{id}/github", s.putApplicationGitHub)
 	mux.HandleFunc("DELETE /applications/{id}/github", s.deleteApplicationGitHub)
 	mux.HandleFunc("POST /webhooks/github/{id}", s.githubWebhook)
-	return stripDashboardPrefix(s.withObserve(s.withAuth(mux)))
+	return stripDashboardPrefix(s.withObserve(s.withOriginCheck(s.withAuth(mux))))
 }
 
 // stripDashboardPrefix rewrites /forge-api/... to /... before auth and

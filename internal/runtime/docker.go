@@ -3,6 +3,7 @@ package runtime
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -62,7 +63,9 @@ type Runner interface {
 }
 
 // Running reports whether a named container is currently up.
-// Missing containers are not an error: they are simply not running.
+// Missing containers are not an error: they are simply not running. Any
+// other failure is returned, because an unreachable daemon says nothing about
+// the container and callers mark a deployment stopped on false.
 //
 // The dashboard polls application health on this, not HTTP GET to the
 // published port. Inspect does not generate access-log lines in the app.
@@ -70,10 +73,21 @@ func (HostDocker) Running(ctx context.Context, containerName string) (bool, erro
 	if err := validateContainerName(containerName); err != nil {
 		return false, err
 	}
-	cmd := exec.CommandContext(ctx, "docker", "inspect", "-f", "{{.State.Running}}", "--", containerName)
-	out, err := cmd.CombinedOutput()
+	// --type container: an image with the same name must not answer.
+	cmd := exec.CommandContext(ctx, "docker", "inspect", "--type", "container", "-f", "{{.State.Running}}", "--", containerName)
+	out, err := cmd.Output()
 	if err != nil {
-		return false, nil
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			return false, fmt.Errorf("docker inspect: %w", err)
+		}
+		msg := strings.TrimSpace(string(exit.Stderr))
+		// Wording differs between Docker versions.
+		lower := strings.ToLower(msg)
+		if strings.Contains(lower, "no such container") || strings.Contains(lower, "no such object") {
+			return false, nil
+		}
+		return false, fmt.Errorf("docker inspect: %w: %s", err, msg)
 	}
 	return strings.TrimSpace(string(out)) == "true", nil
 }
@@ -623,10 +637,21 @@ func writeExtraFiles(dir string, files map[string]string) error {
 }
 
 func writeIfAbsent(path, body string) error {
-	if _, err := os.Stat(path); err == nil {
+	// O_EXCL makes "absent" mean no directory entry at all. Stat follows
+	// links, so a dangling one looked absent and the write created its
+	// target.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
 		return nil
 	}
-	return os.WriteFile(path, []byte(body), 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(body)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }
 
 func validateImageName(name string) error {

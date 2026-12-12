@@ -234,13 +234,13 @@ func writeCustomDomainSites(b *bytes.Buffer, upstreamHost string, live []store.D
 		// a cert for any Host header pointed at this process.
 		b.WriteString("\nhttp://")
 		b.WriteString(host)
-		b.WriteString(" {\n\treverse_proxy ")
-		b.WriteString(upstream)
-		b.WriteString("\n}\n\nhttps://")
+		b.WriteString(" {\n")
+		writeAppProxy(b, "\t", upstream)
+		b.WriteString("}\n\nhttps://")
 		b.WriteString(host)
-		b.WriteString(" {\n\ttls {\n\t\tissuer acme\n\t}\n\treverse_proxy ")
-		b.WriteString(upstream)
-		b.WriteString("\n}\n")
+		b.WriteString(" {\n\ttls {\n\t\tissuer acme\n\t}\n")
+		writeAppProxy(b, "\t", upstream)
+		b.WriteString("}\n")
 	}
 }
 
@@ -286,9 +286,9 @@ func writeAppRoutes(b *bytes.Buffer, upstreamHost string, live []store.Deploymen
 			b.WriteString(`\.localhost(?::\d+)?$`)
 			b.WriteString("\n\thandle @host_")
 			b.WriteString(tag)
-			b.WriteString(" {\n\t\treverse_proxy ")
-			b.WriteString(upstream)
-			b.WriteString("\n\t}\n")
+			b.WriteString(" {\n")
+			writeAppProxy(b, "\t\t", upstream)
+			b.WriteString("\t}\n")
 		}
 		// /d/{id} without a slash would make relative ./assets resolve
 		// to /d/assets (wrong). Force the trailing slash.
@@ -299,9 +299,9 @@ func writeAppRoutes(b *bytes.Buffer, upstreamHost string, live []store.Deploymen
 		b.WriteString("/ 308\n")
 		b.WriteString("\thandle_path /d/")
 		b.WriteString(id)
-		b.WriteString("/* {\n\t\treverse_proxy ")
-		b.WriteString(upstream)
-		b.WriteString("\n\t}\n")
+		b.WriteString("/* {\n")
+		writeAppProxy(b, "\t\t", upstream)
+		b.WriteString("\t}\n")
 		// Vite/CRA default builds request /index-HASH.js from the
 		// origin root, not /d/{id}/assets/.... The HTML came from
 		// /d/{id}/, so the browser sends that path as Referer. Route
@@ -317,10 +317,20 @@ func writeAppRoutes(b *bytes.Buffer, upstreamHost string, live []store.Deploymen
 		b.WriteString("(?:/|$)\n\t\tnot path /d/*\n\t}\n")
 		b.WriteString("\thandle @ref_")
 		b.WriteString(tag)
-		b.WriteString(" {\n\t\treverse_proxy ")
-		b.WriteString(upstream)
-		b.WriteString("\n\t}\n")
+		b.WriteString(" {\n")
+		writeAppProxy(b, "\t\t", upstream)
+		b.WriteString("\t}\n")
 	}
+}
+
+// writeAppProxy forwards to a deployed app. Apps are untrusted, and cookies
+// ignore ports, so the browser attaches the dashboard's session to requests
+// for an app on the same host. Only that cookie is removed; the app's own
+// cookies pass through. The control-plane site must not use this.
+func writeAppProxy(b *bytes.Buffer, indent, upstream string) {
+	b.WriteString(indent + "reverse_proxy " + upstream + " {\n")
+	b.WriteString(indent + "\theader_up Cookie `(^|;\\s*)" + store.SessionCookieName + "=[^;]*` $1\n")
+	b.WriteString(indent + "}\n")
 }
 
 // deploymentUpstreamHost prefers the node's advertise_host when the

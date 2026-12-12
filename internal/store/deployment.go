@@ -214,8 +214,8 @@ func (p *Postgres) CreateRollbackDeployment(ctx context.Context, sourceID string
 		return Deployment{}, err
 	}
 	d, err := scanInsertedDeployment(p.db.QueryRowContext(ctx, `
-		INSERT INTO deployments (project_id, application_id, status, rollback_of, runtime_kind, image_name, environment, commit_sha, commit_message, commit_author)
-		SELECT project_id, application_id, $2, id, runtime_kind, image_name, environment, commit_sha, commit_message, commit_author
+		INSERT INTO deployments (project_id, application_id, status, rollback_of, runtime_kind, image_name, environment, commit_sha, commit_message, commit_author, listen_port, port_source, runtime_type)
+		SELECT project_id, application_id, $2, id, runtime_kind, image_name, environment, commit_sha, commit_message, commit_author, listen_port, port_source, runtime_type
 		FROM deployments
 		WHERE id = $1::uuid
 		  AND image_name <> ''

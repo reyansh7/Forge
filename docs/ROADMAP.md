@@ -406,10 +406,16 @@ The previous container is kept until every required service is live (migration 0
   acceptance, duplicate delivery, saved-plan recovery, fresh-sweeper recovery,
   and cross-project authorization. Full `go test ./... -count=1`, `go vet ./...`,
   and `go build ./...` passed.
-- [ ] Run the added PostgreSQL atomicity, concurrency, and lease/restart
-  integration tests, plus Redis integration: local services refused connections.
+- [x] Run the added PostgreSQL atomicity, concurrency, and lease/restart
+  integration tests, plus Redis integration. Verified 2026-12-11 on branch
+  `fix/health-baseline` against a `forge_test` database and local Redis:
+  `go test ./... -count=1 -v` gave 500 passed, 0 failed, 10 skipped (nine
+  Windows-symlink tests that pass in Linux, one opt-in acceptance test). The
+  backup restore round trip ran too (see `docs/audit/HEALTH_REPORT.md`).
 - [ ] Run race checks with a compatible 64-bit C compiler: installed GCC cannot
-  compile 64-bit code.
+  compile 64-bit code. A `golang:1.22` container run of `go test -race ./...`
+  passed at commit 5c9558b, but its Postgres and Redis tests skip there, and it
+  has not been run on a later commit. Still open until run with the services.
 - [ ] Verify actual process crashes and a real GitHub push end to end. Docker
   Desktop and a public webhook test environment were unavailable.
 

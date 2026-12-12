@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -25,7 +26,28 @@ var envKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 const (
 	maxEnvVars     = 32
 	maxEnvValueLen = 4096
+	// maxStoredEnvLen mirrors CHECK (char_length(value) <= 4096) in
+	// 0003_applications.sql, which applies to what is stored.
+	maxStoredEnvLen = 4096
 )
+
+// ErrEnvValueTooLong means the value passed ValidateEnvValue but its
+// encrypted form does not fit the column. Encryption adds a nonce, a tag and
+// base64, so the longest value is about three quarters of maxEnvValueLen.
+var ErrEnvValueTooLong = errors.New("env value is too long to store encrypted (at most 3038 bytes)")
+
+// sealEnv is the only way an env value becomes a stored string, so every
+// write path refuses an oversized one before the database does.
+func (p *Postgres) sealEnv(value string) (string, error) {
+	stored, err := p.crypter.Seal(value)
+	if err != nil {
+		return "", fmt.Errorf("seal env: %w", err)
+	}
+	if utf8.RuneCountInString(stored) > maxStoredEnvLen {
+		return "", ErrEnvValueTooLong
+	}
+	return stored, nil
+}
 
 // ValidateEnvKey rejects keys the control plane owns or that could be
 // mistaken for flags. PORT is Forge-owned (container listen port).
@@ -119,9 +141,9 @@ func (p *Postgres) PutEnvVar(ctx context.Context, applicationID, key, value stri
 		return fmt.Errorf("at most %d environment variables per application", maxEnvVars)
 	}
 
-	stored, err := p.crypter.Seal(value)
+	stored, err := p.sealEnv(value)
 	if err != nil {
-		return fmt.Errorf("seal env: %w", err)
+		return err
 	}
 	_, err = p.db.ExecContext(ctx, `
 		INSERT INTO application_env_vars (application_id, key, value)
@@ -197,9 +219,9 @@ func (p *Postgres) ReplaceEnvVars(ctx context.Context, applicationID string, var
 		return fmt.Errorf("clear env: %w", err)
 	}
 	for _, ev := range clean {
-		stored, err := p.crypter.Seal(ev.Value)
+		stored, err := p.sealEnv(ev.Value)
 		if err != nil {
-			return fmt.Errorf("seal env: %w", err)
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO application_env_vars (application_id, key, value)
@@ -275,9 +297,9 @@ func (p *Postgres) MergeEnvVars(ctx context.Context, applicationID string, vars 
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, ev := range clean {
-		stored, err := p.crypter.Seal(ev.Value)
+		stored, err := p.sealEnv(ev.Value)
 		if err != nil {
-			return fmt.Errorf("seal env: %w", err)
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO application_env_vars (application_id, key, value)

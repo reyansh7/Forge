@@ -141,15 +141,15 @@ func (h Handler) Handle(ctx context.Context, job queue.Job) error {
 	// is live or has failed. ErrDefer puts the same job back on the
 	// list. The active job id still matches, so this is not a second
 	// execution. The lease is not taken yet.
-	if view, err := h.sagaView(ctx, id); err != nil {
+	view, err := h.sagaView(ctx, id)
+	if err != nil {
 		return err
-	} else if why := dependencyFailed(view); why != "" {
-		// A failed ML service must not let the backend build, and a
-		// failed backend must not let the frontend bake a URL for a
-		// service that will not be promoted. ErrDefer is only for a
-		// dependency that is still running.
-		return h.fail(ctx, d, store.StatusDetecting, fmt.Errorf("dependency failed before build: %s", why))
-	} else if dependenciesPending(view) {
+	}
+	// A failed ML service must not let the backend build, and a failed
+	// backend must not let the frontend bake a URL for a service that will
+	// not be promoted. ErrDefer is only for a dependency still running.
+	failedDependency := dependencyFailed(view)
+	if failedDependency == "" && dependenciesPending(view) {
 		return queue.ErrDefer
 	}
 	runCtx := ctx
@@ -166,6 +166,11 @@ func (h Handler) Handle(ctx context.Context, job queue.Job) error {
 		runCtx, cancel = context.WithCancel(ctx)
 		defer cancel()
 		go h.keepLease(runCtx, cancel, d.ID, job.ID)
+	}
+	// Failing is a write, so it comes after the lease: a node worker may
+	// only update a row it owns, and an unowned failure was dropped.
+	if failedDependency != "" {
+		return h.fail(ctx, d, store.StatusDetecting, fmt.Errorf("dependency failed before build: %s", failedDependency))
 	}
 	app, err := h.Store.GetApplication(runCtx, d.ApplicationID)
 	if err != nil {
@@ -223,6 +228,11 @@ func (h Handler) runPipeline(ctx context.Context, d store.Deployment, app store.
 	spec := detect.Result{Port: detect.DefaultPort, PortSource: "forge_default"}
 	if rollback {
 		stage("rollback")
+		// Detection does not run, so what it learned about this image
+		// comes from the row, which copied it from the source.
+		if d.ListenPort > 0 {
+			spec = detect.Result{Port: d.ListenPort, PortSource: d.PortSource, Runtime: d.RuntimeType}
+		}
 		if err := h.runRollback(ctx, &d); err != nil {
 			return err
 		}
@@ -449,6 +459,11 @@ func (h Handler) runBuild(ctx context.Context, d *store.Deployment, app store.Ap
 		cleanup = removeGitMetadata
 	}
 	if err := cleanup(work); err != nil {
+		return detect.Result{}, h.fail(ctx, *d, store.StatusDetecting, err)
+	}
+	// Before anything reads or writes the tree: a link out of it would
+	// redirect the worker's own file access.
+	if err := runtime.RefuseEscapingSymlinks(work); err != nil {
 		return detect.Result{}, h.fail(ctx, *d, store.StatusDetecting, err)
 	}
 	report, err := h.checkWorkspaceSize(work)
