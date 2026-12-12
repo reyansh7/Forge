@@ -131,8 +131,8 @@ func (c Caddy) Apply(ctx context.Context, live []store.Deployment) error {
 // Deployment IDs must already be UUIDs; ports must be in range.
 //
 // .localhost and /d/{id}/ stay on the catch-all :80 / :443 listeners
-// with `tls internal` and `auto_https off` so loopback never hits
-// Let's Encrypt. Verified custom domains are separate site blocks
+// with `tls internal`. They name no host, so Caddy never asks Let's
+// Encrypt for a loopback name. Verified custom domains are separate site blocks
 // with `tls { issuer acme }` so Caddy obtains and renews certificates
 // for those hostnames only. Pending domains are not passed in.
 func RenderCaddyfile(upstreamHost string, live []store.Deployment, domains ...[]store.ApplicationDomain) []byte {
@@ -144,9 +144,10 @@ func RenderCaddyfile(upstreamHost string, live []store.Deployment, domains ...[]
 		extra = domains[0]
 	}
 	var b bytes.Buffer
-	// auto_https off: ACME is per named site below, never for
-	// :80/:443 catch-alls or *.localhost.
-	b.WriteString("{\n\tadmin 0.0.0.0:2019\n\tauto_https off\n}\n\n")
+	// Only the automatic HTTP->HTTPS redirects are disabled. `off` would
+	// also stop certificate management, so the `issuer acme` sites below
+	// would never get a certificate.
+	b.WriteString("{\n\tadmin 0.0.0.0:2019\n\tauto_https disable_redirects\n}\n\n")
 	b.WriteString(":80 {\n")
 	writeAppRoutes(&b, upstreamHost, live)
 	b.WriteString("\trespond \"Forge proxy: no live deployment at this path\" 404\n")
