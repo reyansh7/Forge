@@ -94,8 +94,8 @@ type Deployment struct {
 	// unknown: a row from before migration 0027, or not started yet. They are
 	// not scanned by the read queries; right-sizing reads them by its own query.
 	MemoryMB, CPUMillis, PidsLimit int
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	CreatedAt                      time.Time
+	UpdatedAt                      time.Time
 }
 
 const (
