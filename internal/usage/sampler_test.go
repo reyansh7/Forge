@@ -214,7 +214,9 @@ type flakyDocker struct {
 func (f *flakyDocker) Stats(ctx context.Context, ids []string) ([]runtime.ContainerUsage, error) {
 	f.mu.Lock()
 	f.calls++
-	first := f.calls == 1
+	// Fail the first TWO calls: Once retries a failed stats call once, so a
+	// single failure would be absorbed and the tick would not fail at all.
+	first := f.calls <= 2
 	f.mu.Unlock()
 	if first {
 		return nil, errors.New("docker stats: exit status 1")
@@ -265,5 +267,81 @@ func TestOtherNodesContainersAreSkippedQuietly(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "cross-check") || strings.Contains(logs.String(), depA) {
 		t.Fatalf("want a count-only cross-check warning, got: %q", logs.String())
+	}
+}
+
+// scriptedDocker answers Stats from a list of canned results and lets the
+// list of containers shrink between ticks, like a container that exits
+// between `docker ps` and `docker stats`.
+type scriptedDocker struct {
+	lists      [][]runtime.LabelledContainer // one entry per ListLabelled call; the last repeats
+	statsErrs  []error                       // one per Stats call; nil entry = success
+	usage      []runtime.ContainerUsage
+	listCalls  int
+	statsCalls int
+	askedIDs   [][]string
+}
+
+func (d *scriptedDocker) ListLabelled(context.Context) ([]runtime.LabelledContainer, error) {
+	i := d.listCalls
+	if i >= len(d.lists) {
+		i = len(d.lists) - 1
+	}
+	d.listCalls++
+	return d.lists[i], nil
+}
+
+func (d *scriptedDocker) Stats(_ context.Context, ids []string) ([]runtime.ContainerUsage, error) {
+	d.askedIDs = append(d.askedIDs, ids)
+	var err error
+	if d.statsCalls < len(d.statsErrs) {
+		err = d.statsErrs[d.statsCalls]
+	}
+	d.statsCalls++
+	if err != nil {
+		return nil, err
+	}
+	return d.usage, nil
+}
+
+// One vanished container makes `docker stats` fail for every id in the call.
+// Sampling once more after re-listing keeps the other container's reading.
+func TestStatsFailureIsRetriedOnceAfterRelisting(t *testing.T) {
+	st := &fakeStore{live: []store.Deployment{
+		{ID: depA, NodeID: thisNode, ContainerID: idA},
+		{ID: depB, NodeID: thisNode, ContainerID: idB},
+	}}
+	both := []runtime.LabelledContainer{
+		{ID: idA, DeploymentID: depA, NodeID: thisNode},
+		{ID: idB, DeploymentID: depB, NodeID: thisNode},
+	}
+	onlyA := both[:1]
+	dk := &scriptedDocker{
+		lists:     [][]runtime.LabelledContainer{both, onlyA},
+		statsErrs: []error{errors.New("No such container: " + idB)},
+		usage:     []runtime.ContainerUsage{reading(idA, 100)},
+	}
+	n, err := newSampler(nil, st).withDocker(dk).Once(context.Background(), 30*time.Second)
+	if err != nil || n != 1 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if dk.statsCalls != 2 || dk.listCalls != 2 {
+		t.Fatalf("stats calls %d, list calls %d, want 2 and 2", dk.statsCalls, dk.listCalls)
+	}
+	if len(dk.askedIDs[1]) != 1 || dk.askedIDs[1][0] != idA {
+		t.Fatalf("retry asked for %v, want only the surviving container", dk.askedIDs[1])
+	}
+}
+
+// The retry is one attempt, not a loop: a Docker that keeps failing must
+// not be hammered inside a single tick.
+func TestStatsFailureIsRetriedOnlyOnce(t *testing.T) {
+	st := &fakeStore{live: []store.Deployment{{ID: depA, NodeID: thisNode, ContainerID: idA}}}
+	one := []runtime.LabelledContainer{{ID: idA, DeploymentID: depA, NodeID: thisNode}}
+	boom := errors.New("docker stats: exit status 1")
+	dk := &scriptedDocker{lists: [][]runtime.LabelledContainer{one}, statsErrs: []error{boom, boom, boom}}
+	n, err := newSampler(nil, st).withDocker(dk).Once(context.Background(), 30*time.Second)
+	if err == nil || n != 0 || dk.statsCalls != 2 {
+		t.Fatalf("n=%d err=%v stats calls=%d, want an error after exactly 2 calls", n, err, dk.statsCalls)
 	}
 }
