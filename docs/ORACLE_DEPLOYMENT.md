@@ -13,7 +13,7 @@ You need:
 - A GitHub OAuth app whose callback is `https://console.<your-zone>/forge-api/integrations/github/callback`, and your numeric GitHub user id.
 - No paid services. Do not add a NAT Gateway, a load balancer, a managed database, or a second paid volume.
 
-Confirm the live allowance on [Always Free Resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) and in the tenancy Limits page. As checked when this guide was written, Always Free Ampere A1 is 2 OCPUs and 12 GB total, block storage is 200 GB combined, object storage is 20 GB, and outbound transfer is 10 TB per month. A boot volume of 100 GB uses half of that block pool. Idle A1 instances can be reclaimed when, over seven days, CPU and network stay under 20 percent and memory stays under 20 percent. A quiet personal PaaS can hit that. This repository does not generate fake load to avoid reclamation.
+Confirm the live allowance on [Always Free Resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) and in the tenancy Limits page. As checked on 2026-12-13, Always Free Ampere A1 is 2 OCPUs and 12 GB total, block storage is 200 GB combined, object storage is 20 GB, and outbound transfer is 10 TB per month. The default boot volume is 50 GB of that block pool. Idle A1 instances can be reclaimed when, over seven days, CPU and network stay under 20 percent and memory stays under 20 percent. A quiet personal PaaS can hit that. This repository does not generate fake load to avoid reclamation.
 
 South Korea North (Chuncheon) is excluded for Always Free A1 in Oracle's current page.
 
@@ -31,7 +31,7 @@ terraform apply -var confirm_apply=create-always-free-vm -var compartment_ocid=.
 
 Use an aarch64 Ubuntu LTS image OCID from that home region. An AMD64 image will not boot on A1. Do not commit `terraform.tfvars` or `*.pem`.
 
-Cloud-init installs Docker and enables UFW for SSH, 80, and 443. It does not install Forge.
+Cloud-init installs Docker. It does not install Forge. The installer opens 80 and 443 in the image's iptables rules; Oracle warns that UFW can stop these images booting.
 
 ## DNS
 
@@ -69,6 +69,31 @@ Do not point a release's route at a container that has not passed its health che
 
 `pg_dump` the Forge database, and copy `/etc/forge/forge.env` plus the data-key file to a place that is not only this disk. Object Storage's Always Free 20 GB can hold those dumps if you create the bucket yourself. A dump that has never been restored is not a proven backup. Restoring onto a second database is still an operator drill.
 
+## Memory budget (one A1 VM, 12 GB)
+
+Planning numbers, not measurements of this VM. "Cap" means systemd enforces it.
+
+| Part | Budget | Basis |
+|------|--------|-------|
+| Ubuntu, sshd, journald, dockerd | 1.0 GB | estimate |
+| PostgreSQL | 0.5 GB | estimate; 60 MiB idle on the local Compose stack |
+| Redis and Caddy | 0.2 GB | estimate; 6 MiB and 11 MiB idle locally |
+| `forge-api` | 0.5 GB | cap (`MemoryMax=512M`) |
+| `forge-worker` | 1.0 GB | cap (`MemoryMax=1G`), excludes builds |
+| `forge-dashboard` | 1.0 GB | cap (`MemoryMax=1G`) |
+| One build at a time | 3.0 GB | reserve, **not enforced** |
+| Tenant apps | 4.8 GB | the remainder |
+
+- Each app container is capped at 256 MB by default and 2048 MB at most, so
+  4.8 GB is about 18 default apps. Forge does not add the limits up and refuse
+  an app that would not fit.
+- `docker build` gets no memory limit. A heavy build can take more than 3 GB
+  and push the host into the OOM killer.
+- One worker process runs one job at a time.
+- Oracle's idle rule needs CPU, network **and** memory all under 20% over seven
+  days. 20% of 12 GB is about 2.4 GB. An idle Forge may sit below that; check
+  `free -h` after a day. Do not generate fake load.
+
 ## First deployment commands
 
 Do not run these until you have reviewed `terraform plan` and accepted that it creates a real Always Free VM. Nothing here has been applied.
@@ -80,7 +105,7 @@ terraform validate
 terraform plan -var confirm_apply=create-always-free-vm -var compartment_ocid=... -var availability_domain=... -var image_ocid=ARM64_UBUNTU_OCID -var ssh_public_key=... -var ssh_cidr=YOUR.IP.IP.IP/32
 ```
 
-`image_ocid` must be an aarch64 Ubuntu image from the tenancy home region. Shape defaults are 2 OCPUs, 12 GB, and a 100 GB boot volume. That boot volume uses half of the 200 GB Always Free block pool. There is no NAT Gateway and no load balancer. SSH is only your CIDR. Ports 80 and 443 are public. 5432, 6379, 2019, 3000, and 8080 are not.
+`image_ocid` must be an aarch64 Ubuntu image from the tenancy home region. Shape defaults are 2 OCPUs, 12 GB, and a 50 GB boot volume, out of the 200 GB Always Free block pool. There is no NAT Gateway and no load balancer. SSH is only your CIDR. Ports 80 and 443 are public. 5432, 6379, 2019, 3000, and 8080 are not.
 
 After the VM exists and you can SSH in, copy the repository to `/opt/forge`, copy `deploy/oci/forge.env.example` to `/etc/forge/forge.env`, fill it, `chmod 0600`, and run:
 
@@ -89,7 +114,7 @@ sudo /opt/forge/deploy/oci/install-forge.sh
 sudo /opt/forge/deploy/oci/install-forge.sh check
 ```
 
-Keep that SSH session open the first time UFW is enabled. The script allows OpenSSH before `ufw enable`. OCI must still limit port 22 to your IP. If the session dies, fix the security list from the Oracle console; do not open port 22 to the internet as a shortcut.
+The script adds 80 and 443 to the image's iptables rules and leaves SSH as it was. OCI must still limit port 22 to your IP; do not open port 22 to the internet as a shortcut.
 
 Create the owner through an SSH tunnel before treating the site as public:
 
@@ -123,7 +148,7 @@ A wildcard answers new application names. Caddy still has to route each name and
 - The session cookie is `Secure` when `FORGE_PUBLIC_BASE` is `https://`, `HttpOnly`, and `SameSite=Lax`. It is host-only, so an application subdomain does not receive it.
 - The API does not trust `X-Forwarded-For`.
 - Generated Caddy config on the VM must keep admin at `127.0.0.1:2019` (`FORGE_CADDY_ADMIN_BIND`). Compose still defaults to `0.0.0.0:2019` inside the container because that port is published only on the host loopback.
-- PostgreSQL, Redis, the API, the dashboard, and the Docker socket stay off the OCI security list. UFW allows 22, 80, and 443.
+- PostgreSQL, Redis, the API, the dashboard, and the Docker socket stay off the OCI security list. The host iptables rules allow 22, 80, and 443.
 - The worker user is in the `docker` group. The API user is not. Application containers still share the host kernel with the control plane. That is not strong isolation against hostile build code.
 - Daily dumps go to `/var/lib/forge/backups` and are not deleted automatically. Restoring a dump into the live `forge` database is not a drill. Restore into a separate database name.
 
