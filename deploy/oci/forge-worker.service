@@ -11,6 +11,10 @@ Type=simple
 User=forge-worker
 Group=forge
 SupplementaryGroups=docker
+# One build at a time: docker build has no memory cap, and the budget in
+# docs/ORACLE_DEPLOYMENT.md reserves room for one. The environment file
+# below overrides this if it sets the same name.
+Environment=FORGE_MAX_INFLIGHT_PER_NODE=1
 EnvironmentFile=/etc/forge/forge.env
 ExecStart=/usr/local/bin/forge-worker
 Restart=on-failure

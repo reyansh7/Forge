@@ -89,7 +89,8 @@ Planning numbers, not measurements of this VM. "Cap" means systemd enforces it.
   an app that would not fit.
 - `docker build` gets no memory limit. A heavy build can take more than 3 GB
   and push the host into the OOM killer.
-- One worker process runs one job at a time.
+- The worker unit sets `FORGE_MAX_INFLIGHT_PER_NODE=1` (the code's default is
+  4), so one build runs at a time. Raising it multiplies the build reserve.
 - Oracle's idle rule needs CPU, network **and** memory all under 20% over seven
   days. 20% of 12 GB is about 2.4 GB. An idle Forge may sit below that; check
   `free -h` after a day. Do not generate fake load.
