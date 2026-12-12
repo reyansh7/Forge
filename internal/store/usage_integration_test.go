@@ -259,3 +259,69 @@ func TestDeploymentRecordsTheLimitsItStartedWith(t *testing.T) {
 		t.Fatalf("status-only write changed the snapshot to %d/%d/%d", m, c, p)
 	}
 }
+
+// Right-sizing reads usage together with the limits each container started
+// with. Only production counts (a preview is a different workload), the owner
+// scoping is the same as ListUsage, and an unknown limit stays unknown.
+func TestListSizingSamplesCarryRecordedLimitsOwnerOnlyProductionOnly(t *testing.T) {
+	pg := postgresForTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	f := newUsageFixture(t, pg)
+
+	// Production deployment with a recorded budget.
+	d := f.deployment
+	d.Status = StatusDeploying
+	d.MemoryMB, d.CPUMillis, d.PidsLimit = 512, 750, 128
+	if err := pg.UpdateDeployment(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	// A preview deployment of the same app: must not appear.
+	prev, err := pg.CreateDeploymentIn(ctx, f.appID, EnvPreview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	pv := f.sample(now)
+	pv.DeploymentID = prev.ID
+	if err := pg.InsertUsageSamples(ctx, []UsageSample{f.sample(now), pv}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := pg.ListSizingSamples(ctx, f.owner.ID, f.appID, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].DeploymentID != f.deployment.ID || got[0].MemoryMB != 512 || got[0].CPUMillisLimit != 750 {
+		t.Fatalf("got %+v, want the one production sample with limits 512/750", got)
+	}
+	if got[0].CPUMillis != 480 || got[0].MemUsedBytes != 64<<20 {
+		t.Fatalf("usage values lost: %+v", got[0])
+	}
+
+	// A stranger gets nothing.
+	other, err := pg.ListSizingSamples(ctx, "00000000-0000-4000-8000-000000000001", f.appID, now.Add(-time.Hour))
+	if err != nil || len(other) != 0 {
+		t.Fatalf("stranger got %d rows, err %v", len(other), err)
+	}
+}
+
+// A deployment that started before limits were recorded has NULL limits;
+// they come back as 0 (unknown), never as a guessed default.
+func TestListSizingSamplesReportsUnknownLimitsAsZero(t *testing.T) {
+	pg := postgresForTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	f := newUsageFixture(t, pg)
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := pg.InsertUsageSamples(ctx, []UsageSample{f.sample(now)}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := pg.ListSizingSamples(ctx, f.owner.ID, f.appID, now.Add(-time.Hour))
+	if err != nil || len(got) != 1 {
+		t.Fatalf("rows %d err %v", len(got), err)
+	}
+	if got[0].MemoryMB != 0 || got[0].CPUMillisLimit != 0 {
+		t.Fatalf("unknown limits must be 0, got %d/%d", got[0].MemoryMB, got[0].CPUMillisLimit)
+	}
+}

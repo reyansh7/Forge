@@ -151,3 +151,51 @@ func (p *Postgres) pruneUsage(ctx context.Context, before time.Time, batch int) 
 		}
 	}
 }
+
+// SizingSample is one usage reading joined with the limits its container
+// started with. MemoryMB and CPUMillisLimit are 0 when the deployment started
+// before migration 0027 recorded them: unknown, not a default.
+type SizingSample struct {
+	DeploymentID   string
+	SampledAt      time.Time
+	CPUMillis      int
+	MemUsedBytes   int64
+	MemoryMB       int
+	CPUMillisLimit int
+}
+
+// ListSizingSamples returns the newest production samples of one application
+// (up to maxUsageRows, oldest first) with each container's recorded limits.
+// Production only: a preview is a different workload, and mixing it in would
+// size the application from the wrong data. Owner-scoped like ListUsage.
+func (p *Postgres) ListSizingSamples(ctx context.Context, ownerID, applicationID string, since time.Time) ([]SizingSample, error) {
+	rows, err := p.db.QueryContext(ctx, `
+		SELECT deployment_id, sampled_at, cpu_millis, mem_used_bytes, memory_mb, cpu_limit
+		FROM (
+			SELECT s.deployment_id, s.sampled_at, s.cpu_millis, s.mem_used_bytes,
+			       COALESCE(d.memory_mb, 0) AS memory_mb, COALESCE(d.cpu_millis, 0) AS cpu_limit
+			FROM container_usage_samples s
+			JOIN deployments d ON d.id = s.deployment_id
+			JOIN applications a ON a.id = d.application_id
+			JOIN projects pr ON pr.id = a.project_id
+			WHERE a.id = $2::uuid AND pr.owner_id = $1::uuid AND s.sampled_at >= $3
+			  AND d.environment = 'production'
+			ORDER BY s.sampled_at DESC
+			LIMIT $4
+		) newest
+		ORDER BY sampled_at ASC
+	`, ownerID, applicationID, since, maxUsageRows)
+	if err != nil {
+		return nil, fmt.Errorf("list sizing samples: %w", err)
+	}
+	defer rows.Close()
+	var out []SizingSample
+	for rows.Next() {
+		var s SizingSample
+		if err := rows.Scan(&s.DeploymentID, &s.SampledAt, &s.CPUMillis, &s.MemUsedBytes, &s.MemoryMB, &s.CPUMillisLimit); err != nil {
+			return nil, fmt.Errorf("scan sizing sample: %w", err)
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
