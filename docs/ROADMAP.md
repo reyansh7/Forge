@@ -469,7 +469,7 @@ Verified by `go test ./internal/detect/ ./internal/githubapi/ ./internal/deploy/
 
 Authorized in chat as the first of increments 7.17–7.24 (Autopilot and Trust Layer). Plan: `docs/audit/PLAN_7.17.md`. The worker samples CPU, memory and process count of the live containers it started, every 30 seconds, with `docker stats`; containers are identified by Forge-set Docker labels that are cross-checked against the deployment row, never trusted alone. Samples are kept for 7 days. An owner-only read route and a read-only dashboard panel show them. 7.17 only measures: it changes no limit and recommends nothing (7.18). Adds one migration (0026) and a `--label` set on `docker run`, so containers started before this change have no labels and are not sampled until their application redeploys.
 
-Unit, Postgres integration and race tests pass, and a real labelled container was sampled end to end with a throwaway test. NOT VERIFIED: a full deploy through the real API, worker and Caddy, and the dashboard card in a browser (commands in `docs/audit/CHECKPOINT_7.17.md`). Waiting for the owner's checkpoint review; 7.18 is not started.
+Unit, Postgres integration and race tests pass, and a real labelled container was sampled end to end with a throwaway test. A full deploy through the real API, worker and Caddy, and the dashboard card in a browser, were run and recorded in `docs/audit/OVERNIGHT_REPORT.md`. Waiting for the owner's checkpoint review; 7.18 is not started.
 
 ### Remaining capabilities (do not implement the list at once)
 

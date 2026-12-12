@@ -11,21 +11,19 @@ Updated: 2026-12-12. Branches `fix/health-baseline` (from `main` at `fdde528`) a
   Plus a docs commit ticking the integration-test roadmap item.
 - Test run on the head: 500 passed, 0 failed, 10 skipped (9 Windows symlink, 1 opt-in acceptance).
 
-## State (2026-12-12, end of session)
+## State (2026-12-12, after the overnight run)
 - `fix/health-baseline`: lockfile fix, Go 1.25 bump (`fb69502`), docs. Nothing pushed.
-- `feat/7.17-usage-telemetry` (from that head): increment 7.17 built and verified. Report:
-  `docs/audit/CHECKPOINT_7.17.md`. 7.18 NOT started.
-- Go 1.25 applied; `govulncheck` 17 to 14 (all stdlib, need a local Go 1.26.12 install, not done).
+- `feat/7.17-usage-telemetry`: increment 7.17 built, verified on the real stack, two follow-up fixes
+  (`7acae32`, `05625cd`). Reports: `docs/audit/CHECKPOINT_7.17.md`, `docs/audit/OVERNIGHT_REPORT.md`. 7.18 NOT started.
+- Go 1.25 applied; `govulncheck` 14 reachable, all stdlib, need a local Go 1.26.12 install (not done).
 - `next`/`postcss` 2 advisories accepted pending upstream.
-- `deploy/oci/install-forge.sh` not edited: apt `golang-go` is likely too old, and the script builds for
-  linux/arm64. Needs a pinned go.dev tarball with checksum, or a deliberate `GOTOOLCHAIN`. Owner decides when.
+- `deploy/oci/install-forge.sh` not edited (apt `golang-go` likely too old; builds for linux/arm64).
+- Compose postgres, redis and caddy are stopped. Docker Desktop is running.
 
 ## Waiting on the owner
-1. Accept or change ADR 0003 and the 7.17 checkpoint.
-2. Merge order for the two branches.
-3. Authorize 7.18.
-4. Install Go 1.26.12 locally (or say so) to clear the last 14 govulncheck findings.
-5. Oracle installer review when you choose.
+1. Decisions in `OVERNIGHT_REPORT.md` section 9 (merge order, prune design, 7.18 go-ahead).
+2. Accept or change ADR 0003.
+3. Go 1.26.12 local install; Oracle installer review, when you choose.
 
 ## Owner rules
 - Phase 7 increments 7.17 to 7.24, one at a time, checkpoint after each.

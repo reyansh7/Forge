@@ -66,7 +66,7 @@ the **same 404 body**; the store is never queried for a stranger; owner gets 200
 - Containers started before this change carry no Forge labels and are not sampled until redeployed (stated in the plan, ADR 0003 and UPGRADES).
 - One vanished container fails the whole `docker stats` call, so that tick (30 s) is lost.
 - `ListUsage` caps at 50 000 rows, oldest first. Two concurrent containers for 7 days is 40 320, so this holds, but three or more concurrent live releases for 7 days would drop the newest. Not hit in practice.
-- **NOT VERIFIED:** a full deploy through the real API, worker and Caddy and viewing the card in a browser. Command: `docker compose up -d`, run `cmd/api` and `cmd/worker`, deploy the bundled sample, wait 60 s, open the application page.
+- A full deploy through the real API, worker and Caddy, and the card in a browser, were run overnight: see `docs/audit/OVERNIGHT_REPORT.md` (superseding the earlier NOT VERIFIED line).
 - **NOT VERIFIED:** Linux symlink tests were not rerun after these changes (they do not touch that code).
 - `docker stats` was only exercised on Docker 29.6.1 Desktop (Linux engine). Other versions may format memory text differently; the parser skips what it cannot read.
 - Ghost data: my end-to-end runs left `nodes` rows named `e2e-*` in `forge_test` (the repo has no node delete; I did not run SQL for it). A throwaway fault, same as the existing `ghost-*` rows.
@@ -102,3 +102,12 @@ cd web && node node_modules/typescript/bin/tsc --noEmit && node --test --experim
   was pulled; a temporary `forge-app-...717` image was built and removed; one `git stash`/`pop` round trip
   (checked intact); `forge-caddy-1` untouched; Docker Desktop left running; Compose postgres and redis stopped.
 
+## Overnight verification (2026-12-12): see `docs/audit/OVERNIGHT_REPORT.md`
+- Real stack run (API, worker, Caddy, Postgres `forge_test`, Redis): production, preview, redeploy, rollback and
+  restart all produce containers with Forge labels; `container_id` is the full 64-hex id in every case.
+- Samples match `docker stats` (memory exactly, CPU 495-504 millicores vs 49.5-49.75%).
+- Owner 200; non-owner and unknown id 404 with the same body; no session 401.
+- Fixes from that run, each test-first: usage card loading state and table padding (`7acae32`), newest rows kept
+  when a window exceeds the row cap (`05625cd`, found by the security-engineer agent).
+- Open, decisions for the owner: prune only runs while sampling is on, and a very large backlog could outlast
+  the 30 s prune timeout (both in the report).
