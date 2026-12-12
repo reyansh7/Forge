@@ -15,7 +15,5 @@ groups:
 
 runcmd:
   - systemctl enable --now docker
-  - ufw allow OpenSSH
-  - ufw allow 80/tcp
-  - ufw allow 443/tcp
-  - ufw --force enable
+  # No UFW here: Oracle warns it can stop its Ubuntu images booting. The
+  # image already allows SSH only; install-forge.sh opens 80 and 443.

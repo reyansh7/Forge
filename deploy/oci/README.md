@@ -8,13 +8,13 @@ Do not run `terraform apply` or `terraform destroy` until you have read `docs/OR
 
 What this package does not do:
 
-- Cloud-init does not install the Forge API, worker, or dashboard. It installs Docker and enables the host firewall. After SSH, run `install-forge.sh` from this directory. That script has not been executed on Ubuntu.
+- Cloud-init does not install the Forge API, worker, or dashboard. It installs Docker. The installer opens 80 and 443 in the image's iptables rules; UFW is not used. After SSH, run `install-forge.sh` from this directory. That script has not been executed on Ubuntu.
 - It does not open PostgreSQL, Redis, the Docker API, the Go API, or Caddy's admin port.
 - It does not add a NAT Gateway or a paid load balancer.
 - It does not pick an image OCID. Use an Ubuntu LTS aarch64 image from your home region.
 - It does not prove ARM64 application builds. That is still unverified.
 
-Limits below are from Oracle's Always Free Resources page as checked for this change. Re-read that page and the tenancy Limits screen before apply. Oracle can change them.
+Limits below are from Oracle's Always Free Resources page, checked 2026-12-13. Re-read that page and the tenancy Limits screen before apply. Oracle can change them.
 
 - Ampere A1: 2 OCPUs and 12 GB total, home region only
 - Block storage: 200 GB combined, including this boot volume
@@ -22,4 +22,4 @@ Limits below are from Oracle's Always Free Resources page as checked for this ch
 - Outbound data: 10 TB per month
 - Idle Always Free instances can be reclaimed
 
-Default shape is 2 OCPUs, 12 GB, and a 100 GB boot volume. A 100 GB boot volume leaves 100 GB of the block pool. If the tenancy already has volumes, lower `boot_volume_gbs`.
+Default shape is 2 OCPUs, 12 GB, and a 50 GB boot volume, leaving 150 GB of the block pool for a data volume later. A boot volume can grow but not shrink. The memory budget is in `docs/ORACLE_DEPLOYMENT.md`.

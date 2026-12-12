@@ -7,6 +7,11 @@ set -eu
 REPO=/opt/forge
 ENV_FILE=/etc/forge/forge.env
 PREV=/var/lib/forge/previous
+# Keep in step with the toolchain line in go.mod. Checksum from
+# https://go.dev/dl/ for go${GO_VERSION}.linux-arm64.tar.gz.
+GO_VERSION=1.26.12
+GO_SHA256=f9d17b1a3568a74cf5ff519f43de64dd6b90460fb0fc875324b3df8aba991428
+IPTABLES_RULES=/etc/iptables/rules.v4
 
 need_root() {
   if [ "$(id -u)" -ne 0 ]; then
@@ -25,6 +30,15 @@ require_env() {
   val=$(env_value "$key")
   if [ -z "$val" ]; then
     echo "missing $key in $ENV_FILE" >&2
+    exit 1
+  fi
+}
+
+require_value() {
+  key=$1
+  want=$2
+  if [ "$(env_value "$key")" != "$want" ]; then
+    echo "$key must be $want in $ENV_FILE" >&2
     exit 1
   fi
 }
@@ -55,6 +69,12 @@ check_env() {
   require_env FORGE_REDIS_URL
   require_env FORGE_APPS_DOMAIN
   require_env FORGE_CONTROL_HOST
+  # The defaults assume Caddy runs in Docker (host.docker.internal) and
+  # that the process starts in the repository (.forge/data.key). On this
+  # host neither is true, and the console and every app would answer 502.
+  require_value FORGE_CADDY_UPSTREAM_HOST 127.0.0.1
+  require_value FORGE_DASHBOARD_UPSTREAM 127.0.0.1:3000
+  require_value FORGE_DATA_KEY_FILE /var/lib/forge/data.key
   db=$(env_value FORGE_DATABASE_URL)
   redis=$(env_value FORGE_REDIS_URL)
   api=$(env_value FORGE_API_ADDR)
@@ -158,11 +178,25 @@ save_previous() {
   fi
 }
 
+# Ubuntu's packaged Go is older than go.mod requires. Install the official
+# toolchain, and only after its checksum matches.
+ensure_go() {
+  if [ "$(GOTOOLCHAIN=local /usr/local/go/bin/go env GOVERSION 2>/dev/null)" = "go$GO_VERSION" ]; then
+    return
+  fi
+  tgz=$(mktemp)
+  curl -fsSL -o "$tgz" "https://go.dev/dl/go${GO_VERSION}.linux-arm64.tar.gz"
+  echo "$GO_SHA256  $tgz" | sha256sum -c -
+  rm -rf /usr/local/go
+  tar -C /usr/local -xzf "$tgz"
+  rm -f "$tgz"
+}
+
 build_forge() {
   cd "$REPO"
   save_previous
-  GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o /usr/local/bin/forge-api ./cmd/api
-  GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o /usr/local/bin/forge-worker ./cmd/worker
+  GOTOOLCHAIN=local GOOS=linux GOARCH=arm64 CGO_ENABLED=0 /usr/local/go/bin/go build -o /usr/local/bin/forge-api ./cmd/api
+  GOTOOLCHAIN=local GOOS=linux GOARCH=arm64 CGO_ENABLED=0 /usr/local/go/bin/go build -o /usr/local/bin/forge-worker ./cmd/worker
   (cd web && npm ci && npm run build)
 }
 
@@ -187,13 +221,25 @@ install_units() {
   systemctl start forge-backup.timer
 }
 
+# Oracle's Ubuntu images ship iptables rules that allow only SSH, and
+# Oracle warns that editing them with UFW can stop the instance booting.
+# Add 80 and 443 ahead of the final REJECT, live and in the saved file.
+# The file is edited rather than re-saved from the running table, which
+# would also freeze Docker's generated rules into it.
 open_firewall() {
-  # Allow SSH before enabling UFW. Keep the current SSH session open
-  # until a second login works. OCI must still restrict port 22 to your IP.
-  ufw allow OpenSSH
-  ufw allow 80/tcp
-  ufw allow 443/tcp
-  ufw --force enable
+  if [ ! -f "$IPTABLES_RULES" ] || ! grep -q '^-A INPUT -j REJECT' "$IPTABLES_RULES"; then
+    echo "$IPTABLES_RULES has no INPUT REJECT rule; open TCP 80 and 443 by hand" >&2
+    exit 1
+  fi
+  for port in 80 443; do
+    rule="-A INPUT -p tcp -m state --state NEW -m tcp --dport $port -j ACCEPT"
+    if ! grep -qxF -- "$rule" "$IPTABLES_RULES"; then
+      sed -i "0,/^-A INPUT -j REJECT/s//$rule\n&/" "$IPTABLES_RULES"
+    fi
+    if ! iptables -C INPUT -p tcp -m state --state NEW -m tcp --dport "$port" -j ACCEPT 2>/dev/null; then
+      iptables -I INPUT -p tcp -m state --state NEW -m tcp --dport "$port" -j ACCEPT
+    fi
+  done
 }
 
 cmd_check() {
@@ -227,7 +273,7 @@ cmd_install() {
   check_env
   export DEBIAN_FRONTEND=noninteractive
   apt-get update
-  apt-get install -y ca-certificates curl openssl postgresql redis-server caddy golang-go nodejs npm docker.io ufw iproute2
+  apt-get install -y ca-certificates curl openssl postgresql redis-server caddy nodejs npm docker.io iptables iproute2
   node -e 'const n=Number(process.versions.node.split(".")[0]); if (n<18) process.exit(1)'
   systemctl enable --now docker
   ensure_users
@@ -235,6 +281,7 @@ cmd_install() {
   check_env
   ensure_postgres
   ensure_redis
+  ensure_go
   build_forge
   install_units
   open_firewall

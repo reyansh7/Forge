@@ -73,3 +73,57 @@ func TestOracleSecurityListOpensOnlyWebPortsToTheWorld(t *testing.T) {
 		t.Error("SSH must be limited to var.ssh_cidr, not the world")
 	}
 }
+
+func readRepoFile(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile("../../" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(string(raw), "\r\n", "\n")
+}
+
+// Oracle warns that editing its Ubuntu images' firewall with UFW can leave the
+// instance unable to boot, so neither first boot nor the installer may use it.
+func TestOraclePackageDoesNotUseUFW(t *testing.T) {
+	ufw := regexp.MustCompile(`(?m)^[^#\n]*\bufw\b`)
+	for _, p := range []string{"deploy/oci/cloud-init.yaml", "deploy/oci/install-forge.sh"} {
+		if line := ufw.FindString(readRepoFile(t, p)); line != "" {
+			t.Errorf("%s still runs ufw: %q", p, line)
+		}
+	}
+}
+
+// Ubuntu's golang-go package is older than go.mod requires, so the installer
+// pins the official toolchain. The pin must move with go.mod.
+func TestOracleInstallerPinsTheModuleToolchain(t *testing.T) {
+	want := regexp.MustCompile(`(?m)^toolchain go(\S+)$`).FindStringSubmatch(readRepoFile(t, "go.mod"))
+	if want == nil {
+		t.Fatal("go.mod has no toolchain line")
+	}
+	script := readRepoFile(t, "deploy/oci/install-forge.sh")
+	if !strings.Contains(script, "\nGO_VERSION="+want[1]+"\n") {
+		t.Errorf("install-forge.sh must set GO_VERSION=%s", want[1])
+	}
+	if !regexp.MustCompile(`(?m)^GO_SHA256=[0-9a-f]{64}$`).MatchString(script) {
+		t.Error("install-forge.sh must pin the tarball's sha256")
+	}
+	if strings.Contains(script, "golang-go") {
+		t.Error("install-forge.sh still installs the distro Go")
+	}
+}
+
+// A host-installed Caddy cannot resolve host.docker.internal, and the API's
+// relative data-key path resolves under / for a systemd unit.
+func TestOracleInstallerRequiresHostSettings(t *testing.T) {
+	script := readRepoFile(t, "deploy/oci/install-forge.sh")
+	for _, line := range []string{
+		"require_value FORGE_CADDY_UPSTREAM_HOST 127.0.0.1",
+		"require_value FORGE_DASHBOARD_UPSTREAM 127.0.0.1:3000",
+		"require_value FORGE_DATA_KEY_FILE /var/lib/forge/data.key",
+	} {
+		if !strings.Contains(script, line) {
+			t.Errorf("install-forge.sh must run %q", line)
+		}
+	}
+}

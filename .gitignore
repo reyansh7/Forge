@@ -40,3 +40,7 @@ backups/
 
 # Terraform provider cache. The lock file stays.
 .terraform/
+# State, saved plans and variable files name the tenancy and can hold secrets.
+*.tfstate*
+*.tfplan
+*.tfvars
