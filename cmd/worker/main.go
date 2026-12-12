@@ -99,16 +99,20 @@ func run(log *slog.Logger) error {
 	// Increment 7.17: measure the containers this node started. It only
 	// reads Docker and writes samples; a failed tick is logged and skipped,
 	// so it cannot affect a deploy. FORGE_USAGE_SAMPLE_EVERY=off disables it.
-	if cfg.UsageSampleEvery > 0 {
-		go usage.Run(ctx, usage.Sampler{
-			Log:       log,
-			Docker:    runtime.HostDocker{},
-			Store:     pg,
-			NodeID:    node.ID,
-			Retention: cfg.UsageRetention,
-			Now:       time.Now,
-		}, cfg.UsageSampleEvery)
+	usageSampler := usage.Sampler{
+		Log:       log,
+		Docker:    runtime.HostDocker{},
+		Store:     pg,
+		NodeID:    node.ID,
+		Retention: cfg.UsageRetention,
+		Now:       time.Now,
 	}
+	if cfg.UsageSampleEvery > 0 {
+		go usage.Run(ctx, usageSampler, cfg.UsageSampleEvery)
+	}
+	// Pruning runs whether or not sampling does: turning sampling off must
+	// not leave old rows behind past the retention window.
+	go usage.RunPrune(ctx, usageSampler, usage.PruneEvery)
 
 	deployHandler := deploy.Handler{
 		Log:     log,

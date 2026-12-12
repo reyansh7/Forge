@@ -345,3 +345,40 @@ func TestStatsFailureIsRetriedOnlyOnce(t *testing.T) {
 		t.Fatalf("n=%d err=%v stats calls=%d, want an error after exactly 2 calls", n, err, dk.statsCalls)
 	}
 }
+
+func (f *fakeStore) pruneCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.pruned)
+}
+
+// Retention is a promise about stored data, so it must hold even when
+// sampling is switched off: the prune loop is separate from the sample loop.
+func TestSamplingLoopDoesNotPrune(t *testing.T) {
+	st := &fakeStore{}
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	Run(ctx, newSampler(&fakeDocker{}, st), 10*time.Millisecond)
+	if n := st.pruneCount(); n != 0 {
+		t.Fatalf("the sampling loop pruned %d times; pruning belongs to RunPrune", n)
+	}
+}
+
+// The first prune must happen at startup, not an hour later: a worker that
+// restarts often would otherwise never prune.
+func TestRunPrunesAtStartupThenOnTheInterval(t *testing.T) {
+	st := &fakeStore{}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() { RunPrune(ctx, newSampler(&fakeDocker{}, st), 20*time.Millisecond); close(done) }()
+	for st.pruneCount() < 3 {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("only %d prunes happened", st.pruneCount())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	cancel()
+	<-done
+}

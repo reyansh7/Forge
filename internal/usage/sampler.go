@@ -160,18 +160,15 @@ func (s Sampler) Prune(ctx context.Context) error {
 	return err
 }
 
-// pruneEvery is how often the loop prunes. An hour keeps the DELETE
-// rare; it is a periodic pass, not a boot-only one, because a worker can
-// run for weeks.
-const pruneEvery = time.Hour
+// PruneEvery is how often RunPrune deletes expired samples.
+const PruneEvery = time.Hour
 
 // Run samples every interval until ctx ends. Each tick has its own
 // timeout shorter than the interval, and ticks never overlap because
-// they run on this one goroutine.
+// they run on this one goroutine. It does not prune: see RunPrune.
 func Run(ctx context.Context, s Sampler, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop() // release the ticker's timer when the worker shuts down
-	lastPrune := time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -182,14 +179,31 @@ func Run(ctx context.Context, s Sampler, every time.Duration) {
 				s.Log.Warn("usage sample failed", "err", err)
 			}
 			cancel()
-			if now := s.Now(); now.Sub(lastPrune) >= pruneEvery {
-				pruneCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-				if err := s.Prune(pruneCtx); err != nil && ctx.Err() == nil {
-					s.Log.Warn("usage prune failed", "err", err)
-				}
-				cancel()
-				lastPrune = now
-			}
+		}
+	}
+}
+
+// RunPrune deletes samples past retention once at startup and then every
+// `every`. It is separate from Run on purpose: retention is a promise about
+// stored data, so it must still hold after an operator sets
+// FORGE_USAGE_SAMPLE_EVERY=off (rows written earlier would otherwise stay
+// forever). The first pass is immediate so a worker that restarts more often
+// than hourly still prunes. A failed pass is logged and retried next time;
+// PruneUsage deletes in committed batches, so a pass that runs out of time
+// keeps the progress it made.
+func RunPrune(ctx context.Context, s Sampler, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		pruneCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		if err := s.Prune(pruneCtx); err != nil && ctx.Err() == nil {
+			s.Log.Warn("usage prune failed", "err", err)
+		}
+		cancel()
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 		}
 	}
 }
