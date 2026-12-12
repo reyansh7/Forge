@@ -112,6 +112,7 @@ func run(log *slog.Logger) error {
 		Projects:             pg,
 		Apps:                 pg,
 		Usage:                pg,
+		Sizing:               pg,
 		Deployments:          pg,
 		Jobs:                 jobs,
 		Nodes:                pg,
