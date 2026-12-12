@@ -471,6 +471,31 @@ Authorized in chat as the first of increments 7.17–7.24 (Autopilot and Trust L
 
 Unit, Postgres integration and race tests pass, and a real labelled container was sampled end to end with a throwaway test. A full deploy through the real API, worker and Caddy, and the dashboard card in a browser, were run and recorded in `docs/audit/OVERNIGHT_REPORT.md`. Waiting for the owner's checkpoint review; 7.18 is not started.
 
+### Increment 7.18 — right-sizing recommendations (PROPOSED: not approved, not started)
+
+Proposal only. Nothing here is authorized until the owner approves the three numbers below. It reads the 7.17 samples and says what limits an application could use. It never changes a limit (applying is 7.19) and every saving is an estimate of reserved capacity, not an invoice.
+
+**Shape.** A pure function `rightsize.Recommend(samples, limits, now)` in a new `internal/rightsize` package; a read-only owner route `GET /applications/{id}/recommendation` (same 404 for wrong owner and unknown id, built on `loadApplication`); a card under the usage card. Bounds come from `store.ValidateResources` (memory 64–2048 MB, CPU 100–2000 millicores, pids 32–1024), so a recommendation can always be applied later without a validation error. Tests first: idle, steady, spike, mixed limits, too few samples, a recent deploy, and the owner 404.
+
+**Proposed numbers and why.**
+
+| Setting | Proposal | Reason |
+|---|---|---|
+| Memory headroom | observed **maximum** x 1.30, rounded up to 32 MiB | Memory is not compressible: exceeding the cap is an OOM kill, not a slowdown. So size from the peak, not p95, and keep a margin for a day not yet seen. |
+| CPU headroom | **p95** x 1.50, rounded up to 50 millicores | CPU over the cap is throttled, not killed, so a rare spike costs latency, not an outage. p95 ignores a one-off burst; 1.5 covers growth. |
+| Minimum window | **24 hours** between the first and last sample of the current release; "high confidence" at 7 days (the retention) | One full daily cycle is the least that can show a quiet night and a busy afternoon. Less than that would recommend from one part of the day. |
+| Minimum sample count | **2,000 samples** (about 70% of the 2,880 a 24 h window holds at 30 s) | Tolerates worker restarts and lost ticks (7.17 skips a tick when Docker fails) without accepting a window that is mostly gaps. |
+| Minimum change | only suggest when the new value differs from the current one by **20% or more** | Avoids flapping advice from noise, and a recommendation to move 256 MiB to 250 MiB. |
+| Floor of idle apps | an idle container reads 0 millicores (sub-millicore rounds down), so CPU recommends the 100 minimum | The bound is the real limit; do not invent a lower number. |
+
+**Gaps this design must handle (found while building 7.17).**
+1. Samples store the memory cap but **not** the CPU cap, and resources are not snapshotted on the deployment row. A window can therefore mix limits. Memory: use only samples whose `mem_limit_bytes` equals the current setting. CPU: use only samples of releases started after the application's resources last changed; if that cannot be known, say "not enough data" rather than guess. Whether to add a resource snapshot to `deployments` (a migration) is a decision for the owner, not assumed here.
+2. A 30 s sample cannot see a burst shorter than 30 s; the card must say so.
+3. Do not recommend during or right after a deploy: ignore the first sampling window of a new release.
+4. Show "at risk" (memory at 90% of the cap in any sample) separately and sooner than the 24 h minimum, because that warning is about safety, not savings. Proposed, optional.
+
+Verified when implemented by: unit tests of the function, an owner-404 test, and one real run against a deployed sample. Not started.
+
 ### Remaining capabilities (do not implement the list at once)
 
 - Zero-downtime **canary** (weighted split) **on top of rolling + rollback**
