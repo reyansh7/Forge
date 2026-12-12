@@ -14,6 +14,15 @@ against `origin/main` (`c03e899`), which is older than that work.
 So this decision replaces an unapplied package. It does not only extend the
 AWS one.
 
+## Owner decisions (2026-12-13)
+
+- Apply `deploy/oci/` first, k3s afterwards. M1 has not started. This record
+  stays Proposed until it does.
+- M1 branches from `main`, after the owner reviews and merges 7.18.
+- The keep, defer and drop table and the node-wide PID ceiling are accepted.
+- `client-go` is approved for M4, still subject to a clean `govulncheck`.
+- BuildKit gets a per-pod AppArmor profile before any node-wide change.
+
 ## Kubernetes terms used here
 
 - **Pod**: one or more containers sharing a network address; the unit that runs.
@@ -22,6 +31,12 @@ AWS one.
 - **Ingress**: a rule "this hostname goes to that Service", read by Traefik.
 - **Namespace**: a named scope for objects, and the unit permissions and network rules attach to.
 - **NetworkPolicy**: a firewall rule selecting pods. Traffic is open until a policy selects a pod.
+- **ReplicaSet**: the object a Deployment creates to hold one version of its pods.
+- **StatefulSet**: like a Deployment, but each pod keeps a fixed name and its own disk; used for databases.
+- **PVC** (PersistentVolumeClaim): a pod's request for a disk that outlives the pod.
+- **ClusterIP**: the virtual address of a Service, reachable from inside the cluster.
+- **Readiness probe**: a repeated check; a pod that fails it gets no traffic.
+- **kubelet**: the agent on each node that starts pods and enforces their limits.
 
 ## Decision (proposed)
 
@@ -114,11 +129,14 @@ proves it. Every pack claimed as supported gets a real run as that user.
   BuildKit resolves that through cluster DNS. The node does not use cluster
   DNS, so `registries.yaml` mirrors the name to the Service's fixed ClusterIP
   over `http://`, with a username and password.
-- The registry requires authentication. Build `RUN` steps share BuildKit's
-  network position, so a NetworkPolicy cannot separate them from the daemon;
-  without authentication, hostile build code could overwrite another app's
-  image. The credential is sent by the `buildctl` client per build, not stored
-  in the BuildKit pod. Forge deploys by digest, not by tag.
+- The registry requires a username and password. This keeps out tenant apps
+  and other non-build traffic. It does **not** protect one app's images from a
+  hostile build: basic auth shows no per-repository permissions (not stated
+  either way in the Distribution docs, so treat every login as able to push
+  everywhere), and a build step may be able to read the credential from the
+  daemon (see below). Deploying by digest means a retag cannot change what is
+  already chosen to run. The real boundary is the allowlist of trusted
+  repositories. M3 tests what a build step can actually reach.
 - During M4 the worker is outside the cluster and reaches BuildKit with
   `buildctl --addr kube-pod://...` through the SSH-tunnelled API, so BuildKit
   opens no TCP port. That helper is not mentioned in BuildKit's README and
@@ -128,9 +146,39 @@ proves it. Every pack claimed as supported gets a real run as that user.
 
 BuildKit's rootless guide asks for unconfined seccomp **and** AppArmor, uses
 `--oci-worker-no-process-sandbox` on Kubernetes, and on Ubuntu 24.04 needs
-`kernel.apparmor_restrict_unprivileged_userns=0` on the node. With no process
-sandbox, a build step can interfere with the BuildKit daemon. So builds stay
-limited to trusted, allowlisted repositories, as section 11 already requires.
+`kernel.apparmor_restrict_unprivileged_userns=0` on the node. That sysctl
+loosens a protection for the whole host, not only for BuildKit. The guide also
+says that with no process sandbox, build containers can `kill` (and potentially
+`ptrace`, depending on seccomp) any process in the daemon container, and it
+discourages the flag. So builds stay limited to trusted, allowlisted
+repositories, as section 11 already requires.
+
+### AppArmor: per-pod profile first (M3 experiment)
+
+Ubuntu 24.04 lets an unprivileged program create a user namespace only if its
+AppArmor profile has the `userns` rule. BuildKit's guide turns the restriction
+off for the whole node and names no profile. Try this first:
+
+1. Load on the node with `apparmor_parser`, from a file in `/etc/apparmor.d/`:
+
+   ```text
+   abi <abi/4.0>,
+   include <tunables/global>
+   profile forge-buildkit flags=(default_allow) {
+     userns,
+   }
+   ```
+
+2. Set `securityContext.appArmorProfile` on the BuildKit pod to
+   `type: Localhost`, `localhostProfile: forge-buildkit` (stable since
+   Kubernetes 1.31).
+3. Keep `kernel.apparmor_restrict_unprivileged_userns=1`.
+
+Pass: the M3 test image builds, and another unprivileged pod still cannot
+create a user namespace. `default_allow` leaves BuildKit unconfined, as the
+guide already asks; the gain is that the rest of the node keeps the
+restriction. If it fails, record the error and ask the owner before changing
+the sysctl. This has not been run.
 
 ### Backups (M5)
 
@@ -164,9 +212,9 @@ fallback.
 Tenant env values become Kubernetes Secrets. k3s does not encrypt them at rest
 unless started with `--secrets-encryption`, so M1 passes that flag.
 
-## Existing features in k8s mode (owner to confirm)
+## Existing features in k8s mode (accepted 2026-12-13)
 
-| Feature | Proposal | Note |
+| Feature | Decision | Note |
 |---|---|---|
 | Multi-service Deploy All and compensation | Keep | Works with one Deployment per Forge deployment |
 | Service links | Keep | Switch to in-cluster names |
@@ -186,6 +234,7 @@ unless started with `--secrets-encryption`, so M1 passes that flag.
 - **Apply the existing `deploy/oci/` package first, then move to k3s.** Gets
   the first public push much sooner with little new code, and proves DNS, TLS
   and webhooks before the runtime changes. Costs: a second migration later.
+  **The owner chose this** on 2026-12-13.
 - **k3s straight away (the plan).** One cloud setup, more to learn at once,
   several weeks of M4 before anything is public.
 - **Kaniko instead of BuildKit.** Rejected in the plan: the original is
@@ -197,8 +246,8 @@ unless started with `--secrets-encryption`, so M1 passes that flag.
 - The control plane, builds and tenant apps share one 2 OCPU, 12 GB node.
 - Some Docker-mode limits and features are weaker or missing in k8s mode, as
   listed above.
-- `client-go` becomes a new production dependency. It is large and needs
-  approval and a clean `govulncheck` before M4.
+- `client-go` becomes a new production dependency. It is large; it is approved
+  for M4 and needs a clean `govulncheck` then.
 - `docs/ARCHITECTURE.md` is updated when this is accepted.
 
 ## Verified
@@ -208,3 +257,7 @@ object, 10 TB egress, idle reclaim rule); Kubernetes PID limiting; k3s private
 registry, network policy controller and secrets encryption; BuildKit rootless
 guide. Not checked: cert-manager behaviour, Let's Encrypt limits, GitHub
 Packages terms. Nothing was run on a cluster.
+
+Checked 2026-12-13: the same Oracle A1 limit and idle rule (all of CPU,
+network and memory under 20% for seven days); Oracle's UFW warning; the
+Kubernetes AppArmor fields; Ubuntu's `userns` profile rule.

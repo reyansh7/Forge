@@ -2,6 +2,18 @@
 
 Updated: 2026-12-12. Branches `fix/health-baseline` (from `main` at `fdde528`) and `feat/7.17-usage-telemetry`. Nothing pushed.
 
+## Phase 8 M0 (2026-12-12, newest)
+- Branch `phase8/m0-k3s-adr` from `feat/completion` (`87055d7`); plan and ADR commit `e22b0a3`. Nothing pushed.
+- Report: `docs/audit/CHECKPOINT_M0.md`. ADR 0004 is **Proposed**.
+- Owner decided (2026-12-13): `deploy/oci/` first, k3s after; M1 branches from `main` after 7.18 is merged;
+  table, PID ceiling and `client-go` accepted; try a per-pod AppArmor profile for BuildKit. No `START M1` yet.
+- Same day on this branch: Go 1.26.12 (`govulncheck` 0 findings), Caddy certificate fix, Oracle installer
+  fixes and memory budget. Nothing applied to any tenancy.
+- Waiting on the owner: review and merge; domain and Oracle account; whether the step-by-step apply section
+  may be written into `docs/ORACLE_DEPLOYMENT.md` (a Forge hook denied the command that carried it).
+- Open: `http://console.<zone>` serves the dashboard without redirecting to HTTPS; shown app URLs ignore the
+  apps zone; installer installs Ubuntu's Node 18.
+
 ## Done
 - Setup: `.claude/` (agents, commands, skills, hooks, settings). Untracked.
 - Stage A: `docs/audit/ANALYSIS.md` (with a Stage B update section at the end).

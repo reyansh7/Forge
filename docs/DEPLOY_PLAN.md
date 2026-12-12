@@ -1,6 +1,7 @@
 # Forge: first git push deploy on k3s
 
-> Saved from the owner's plan on 2026-12-12. It was written against `origin/main`
+> Saved from the owner's plan on 2026-12-12, reformatted with a few sentences
+> trimmed; it is not a verbatim copy. It was written against `origin/main`
 > at `c03e899` (22 November) and does not know about later local work. Where it
 > disagrees with the code, see `docs/adr/0004-run-tenant-workloads-on-k3s.md`.
 > The plan calls that record "ADR-001"; 0001 was already taken.
