@@ -160,3 +160,30 @@ func TestUsagePruneKeepsRecentAndDeletingProjectCascades(t *testing.T) {
 		t.Fatalf("%d samples outlived their project", n)
 	}
 }
+
+// When a window holds more rows than the cap, the NEWEST rows must survive:
+// summaries and the chart are about "now", not about the start of the window.
+func TestListUsageKeepsNewestRowsWhenCapped(t *testing.T) {
+	pg := postgresForTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	f := newUsageFixture(t, pg)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	var in []UsageSample
+	for i := 0; i < 5; i++ {
+		s := f.sample(now.Add(-time.Duration(4-i) * 30 * time.Second))
+		s.CPUMillis = i // 0 is the oldest, 4 the newest
+		in = append(in, s)
+	}
+	if err := pg.InsertUsageSamples(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	got, err := pg.listUsage(ctx, f.owner.ID, f.appID, now.Add(-time.Hour), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].CPUMillis != 2 || got[2].CPUMillis != 4 {
+		t.Fatalf("want the newest three (cpu 2,3,4) oldest first, got %+v", got)
+	}
+}

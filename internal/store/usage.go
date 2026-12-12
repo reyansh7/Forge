@@ -69,17 +69,30 @@ func (p *Postgres) InsertUsageSamples(ctx context.Context, samples []UsageSample
 // cannot tell them apart. The owner check is in the query, not left to
 // the handler, so a future caller cannot forget it.
 func (p *Postgres) ListUsage(ctx context.Context, ownerID, applicationID string, since time.Time) ([]UsageSample, error) {
+	return p.listUsage(ctx, ownerID, applicationID, since, maxUsageRows)
+}
+
+// listUsage is ListUsage with the row cap as a parameter so a test can
+// exercise the cap without inserting fifty thousand rows.
+func (p *Postgres) listUsage(ctx context.Context, ownerID, applicationID string, since time.Time, limit int) ([]UsageSample, error) {
+	// The inner query takes the NEWEST rows up to the cap; the outer one
+	// puts them back oldest first. Capping the oldest instead would hide
+	// the most recent readings of a long window without any sign of it.
 	rows, err := p.db.QueryContext(ctx, `
-		SELECT s.deployment_id, s.node_id, s.sampled_at, s.cpu_millis,
-		       s.mem_used_bytes, s.mem_limit_bytes, s.pids
-		FROM container_usage_samples s
-		JOIN deployments d ON d.id = s.deployment_id
-		JOIN applications a ON a.id = d.application_id
-		JOIN projects pr ON pr.id = a.project_id
-		WHERE a.id = $2::uuid AND pr.owner_id = $1::uuid AND s.sampled_at >= $3
-		ORDER BY s.sampled_at ASC
-		LIMIT $4
-	`, ownerID, applicationID, since, maxUsageRows)
+		SELECT deployment_id, node_id, sampled_at, cpu_millis, mem_used_bytes, mem_limit_bytes, pids
+		FROM (
+			SELECT s.deployment_id, s.node_id, s.sampled_at, s.cpu_millis,
+			       s.mem_used_bytes, s.mem_limit_bytes, s.pids
+			FROM container_usage_samples s
+			JOIN deployments d ON d.id = s.deployment_id
+			JOIN applications a ON a.id = d.application_id
+			JOIN projects pr ON pr.id = a.project_id
+			WHERE a.id = $2::uuid AND pr.owner_id = $1::uuid AND s.sampled_at >= $3
+			ORDER BY s.sampled_at DESC
+			LIMIT $4
+		) newest
+		ORDER BY sampled_at ASC
+	`, ownerID, applicationID, since, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list usage: %w", err)
 	}
