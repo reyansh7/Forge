@@ -111,9 +111,43 @@ func (p *Postgres) listUsage(ctx context.Context, ownerID, applicationID string,
 // PruneUsage deletes samples older than before and returns how many.
 // It never touches a deployment or a container.
 func (p *Postgres) PruneUsage(ctx context.Context, before time.Time) (int64, error) {
-	res, err := p.db.ExecContext(ctx, `DELETE FROM container_usage_samples WHERE sampled_at < $1`, before)
-	if err != nil {
-		return 0, fmt.Errorf("prune usage: %w", err)
+	return p.pruneUsage(ctx, before, pruneBatch)
+}
+
+// pruneBatch is rows per DELETE statement. Small enough that one statement
+// finishes in well under a second on a large table.
+const pruneBatch = 10000
+
+// pruneUsage deletes in batches. Each batch is its own autocommitted
+// statement on purpose: a single huge DELETE is one transaction, so if it
+// outlasts the caller's timeout everything rolls back and the next attempt
+// starts from zero (a backlog could then never clear). With batches, a pass
+// that runs out of time has still committed everything it deleted, and the
+// next pass resumes. It stops when a batch comes back short, or on ctx.
+// The (deployment_id, sampled_at) primary key identifies rows, so no
+// physical row id is needed.
+func (p *Postgres) pruneUsage(ctx context.Context, before time.Time, batch int) (int64, error) {
+	if batch <= 0 {
+		batch = pruneBatch // a zero batch would delete nothing and never end the loop
 	}
-	return res.RowsAffected()
+	var total int64
+	for {
+		res, err := p.db.ExecContext(ctx, `
+			DELETE FROM container_usage_samples
+			WHERE (deployment_id, sampled_at) IN (
+				SELECT deployment_id, sampled_at FROM container_usage_samples
+				WHERE sampled_at < $1 LIMIT $2)
+		`, before, batch)
+		if err != nil {
+			return total, fmt.Errorf("prune usage: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return total, fmt.Errorf("prune usage: %w", err)
+		}
+		total += n
+		if n < int64(batch) {
+			return total, nil
+		}
+	}
 }

@@ -187,3 +187,36 @@ func TestListUsageKeepsNewestRowsWhenCapped(t *testing.T) {
 		t.Fatalf("want the newest three (cpu 2,3,4) oldest first, got %+v", got)
 	}
 }
+
+// A backlog bigger than one batch must still be cleared completely. One
+// giant DELETE can outlast the caller's timeout and roll back every
+// time, so the delete runs in small committed batches in a loop.
+func TestPruneUsageClearsABacklogLargerThanOneBatch(t *testing.T) {
+	pg := postgresForTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	f := newUsageFixture(t, pg)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	var in []UsageSample
+	for i := 0; i < 5; i++ {
+		in = append(in, f.sample(now.Add(-8*24*time.Hour+time.Duration(i)*30*time.Second)))
+	}
+	in = append(in, f.sample(now)) // recent: must survive
+	if err := pg.InsertUsageSamples(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+
+	cutoff := now.Add(-7 * 24 * time.Hour)
+	deleted, err := pg.pruneUsage(ctx, cutoff, 2) // 5 old rows, batch of 2: three passes
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted < 5 {
+		t.Fatalf("deleted %d, want at least the 5 old rows of this test", deleted)
+	}
+	got, _ := pg.ListUsage(ctx, f.owner.ID, f.appID, now.Add(-9*24*time.Hour))
+	if len(got) != 1 || !got[0].SampledAt.Equal(now) {
+		t.Fatalf("after prune: %d rows left, want only the recent one: %+v", len(got), got)
+	}
+}
