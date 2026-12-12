@@ -28,7 +28,7 @@ Redis jobs are still transient. Deployment *status* is in PostgreSQL. A queued r
 
 ### Prerequisites
 
-- [Go 1.25+](https://go.dev/dl/) on `PATH`
+- [Go 1.26.12](https://go.dev/dl/) on `PATH` (an older Go 1.21+ downloads it by itself unless `GOTOOLCHAIN=local`)
 - Docker Desktop (daemon running)
 - Node.js 20+ for the dashboard
 - `git` on `PATH` if you deploy an `https://` repository

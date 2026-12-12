@@ -2,6 +2,8 @@ module github.com/reyansh7/Forge
 
 go 1.25.0
 
+toolchain go1.26.12
+
 require (
 	github.com/jackc/pgx/v5 v5.9.2
 	golang.org/x/crypto v0.31.0
