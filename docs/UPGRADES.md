@@ -74,6 +74,14 @@ Use that form when the public host is the dashboard and Next forwards `/forge-ap
 
 `0017_platform_hostnames.sql` adds `application_domains.origin` (`custom`|`platform`). Restart the API and the worker. Existing rows stay `custom`. Platform rows appear only when `FORGE_APPS_DOMAIN` is set. Set `FORGE_GITHUB_ALLOWED_USER_IDS` before relying on GitHub login; an empty list refuses it.
 
+## Caddy certificate fix (no migration)
+
+The generated Caddyfile used `auto_https off`, which also stops certificate
+management, so custom domains, app hostnames and the console host never got a
+certificate. It is now `auto_https disable_redirects`. Restart the worker and
+API. From then on Caddy asks Let's Encrypt for every active domain, so point
+DNS at the host first.
+
 ## Env encryption and upgrades
 
 Phase 5 seals new env values as `enc:v1:...`. Rows without that prefix still `Open` as plaintext so a restored Phase 3 dump keeps working after you set the data key. Re-saving an env var re-seals it.

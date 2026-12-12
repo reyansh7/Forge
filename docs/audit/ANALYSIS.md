@@ -80,7 +80,7 @@ Manual deploy: `applications.go` → `createQueuedDeployment` → `CreateDeploym
 | D5 | `ROADMAP.md` §15: a third discovery level is not walked | 7.15 walks eight segments | C |
 | D6 | Final step: "create `deploy/oci/`" | It already exists (unapplied); roadmap marks Phase 8 in progress | C |
 | D7 | `UPGRADES.md` documents migrations | No notes for 0018–0023; 0017 breaks the idempotency rule; the migrator takes no lock | R |
-| D8 | Custom domains get ACME certificates | Generated Caddyfile has global `auto_https off` with per-site `issuer acme`. This may disable issuance. **Unverified either way**; check with `caddy adapt` | C (config) / I (effect) |
+| D8 | Custom domains get ACME certificates | Generated Caddyfile has global `auto_https off` with per-site `issuer acme`. **Confirmed and fixed** on caddy 2.11.9: `off` requested no certificate; now `disable_redirects` | C |
 | D9 | `COMPLETION_AUDIT.md`: the webhook route does not reveal which ids exist | Unknown id returns 200, a known id with a bad signature returns 401 | R |
 | D10 | `COMPLETION_AUDIT.md`: fan-out can still return 202 on partial enqueue | Migration 0025 changed this | C (docs) |
 | D11 | `docker.go` comment: workloads cannot reach control-plane services | On Docker Desktop, `host.docker.internal` likely reaches loopback Postgres, Redis and Caddy admin | I |
