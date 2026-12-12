@@ -559,6 +559,18 @@ A named operator deploy the operator can tear down, staying inside Always Free l
 
 **Documenting this phase is not permission to provision it.**
 
+### Proposed change: run tenant workloads on k3s (not accepted)
+
+`docs/adr/0004-run-tenant-workloads-on-k3s.md` proposes replacing the Docker and Caddy host above with single-node k3s on the same Always Free VM. The text above stays in force until the owner accepts it. Docker Compose remains a supported mode either way (`FORGE_RUNTIME=docker|k8s`, default `docker`). Milestones are in `docs/DEPLOY_PLAN.md`; each needs its own `START M<n>`.
+
+- [ ] M0 decide and prepare (baseline and ADR drafted; owner decisions, domain and Oracle account outstanding)
+- [ ] M1 cluster up
+- [ ] M2 ingress and TLS
+- [ ] M3 registry and builder
+- [ ] M4 Kubernetes adapters
+- [ ] M5 control plane on the cluster
+- [ ] M6 first git push deploy
+
 ---
 
 ## 12. Phase 9 — High Availability and Scaling
