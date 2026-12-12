@@ -38,9 +38,9 @@ Future-phase work must not be implemented merely because it is known to be requi
 
 | Kind | Phases | Meaning |
 |------|--------|---------|
-| **CURRENT** | 0, 1, 2, 3, 4, 5, 6, 7.1–7.16 | Implemented through Phase 6 plus Phase 7 increments 7.1–7.16 (through the deployment doctor). AWS apply is still operator work (`docs/AWS.md`). |
-| **NEXT** | 7 (further increments) | Remaining Phase 7 items only after the developer names the increment (or `START PHASE 7` again with a pick). |
-| **FUTURE** | 8–10 | Documented sequence. Not authorized. |
+| **CURRENT** | 0, 1, 2, 3, 4, 5, 6, 7.1–7.16, 8 started | Implemented through Phase 6 plus Phase 7 increments 7.1–7.16. Phase 8 is authorized as Oracle Always Free, not an applied tenancy. AWS files in `deploy/aws/` stay as the earlier package. |
+| **NEXT** | 8 (OCI, unapplied) | Finish local safety and the Oracle install package. Do not `terraform apply`. Remaining Phase 7 items (7.17+) stay deferred unless named. |
+| **FUTURE** | 9–10 | Documented sequence. Not authorized. |
 
 Security requirements apply in every phase. Phases 3 and 5 add **depth**; they do not mark the start of security.
 
@@ -55,12 +55,12 @@ Security requirements apply in every phase. Phases 3 and 5 add **depth**; they d
 5 Production hardening      COMPLETE
 6 Multi-node infrastructure   COMPLETE
 7 Advanced platform          IN PROGRESS (7.1–7.16)
-8 Cloud / AWS readiness
+8 Oracle Always Free         IN PROGRESS (not applied)
 9 High availability / scaling
 10 Multi-region / operational intelligence
 ```
 
-**Reasoning:** do not distribute or publicly expose an unauthenticated, weakly observed control plane. Authentication and deeper isolation (Phase 3) come before leaving loopback. Observability (Phase 4) comes before calling the system production. Production hardening (Phase 5) stays **single-node** so TLS, backups, and quotas exist before a second worker. Multi-node (Phase 6) waits until one node is trustworthy. Advanced PaaS features (Phase 7) wait until operation is honest. AWS (Phase 8) maps existing roles; it is not a rewrite. HA and multi-region come last.
+**Reasoning:** do not distribute or publicly expose an unauthenticated, weakly observed control plane. Authentication and deeper isolation (Phase 3) come before leaving loopback. Observability (Phase 4) comes before calling the system production. Production hardening (Phase 5) stays **single-node** so TLS, backups, and quotas exist before a second worker. Multi-node (Phase 6) waits until one node is trustworthy. Advanced PaaS features (Phase 7) wait until operation is honest. Phase 8 is a single Oracle Ampere VM running the same roles. It is not Kubernetes and not a rewrite. The earlier AWS package remains in the repo. HA and multi-region come last.
 
 This **reorders unimplemented work**. Former “Phase 5 multi-node before Phase 6 production hardening” is rejected as less safe. Completed Phases 0–5 keep their numbers and status.
 
@@ -189,7 +189,7 @@ Deepen isolation and introduce **control-plane identity**. Security already appl
 **3.a Control-plane authentication and authorization**
 
 - First operator via `POST /auth/bootstrap` (empty `users` table only) or `POST /auth/signup`
-- `POST /auth/signup` (name + password + password_confirm) creates another operator with their own `owner_id`
+- `POST /auth/signup` creates the first owner while `users` is empty. After that it returns 403 unless `FORGE_ALLOW_SIGNUP=1`
 - `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `GET /auth/status`
 - bcrypt password hashes; sessions store SHA-256 of the token, not the token
 - Bearer `Authorization` and `forge_session` cookie. A new login/signup replaces the cookie and revokes the previous session presented by that browser. Cookie wins if both are present.
@@ -368,7 +368,7 @@ Operator-declared named volumes already existed (7.2). This increment mounts the
 
 ### Increment 7.6 — custom domains + ACME TLS (COMPLETE)
 
-Operator adds a public hostname to an application environment. The name is unique across every application. Ownership is a DNS TXT at `_forge-challenge.<hostname>` before Caddy routes it. Verified domains become dedicated Caddy sites with `tls { issuer acme }` (Let's Encrypt). `*.localhost` and `/d/{id}/` stay on catch-all `:80` / `:443` with `tls internal` and `auto_https off`. ACME certs persist in the Caddy `/data` volume. Not wildcards, not DNS-01, not GitHub, not publishing `:2019`.
+Operator adds a public hostname to an application environment. The name is unique across every application. Ownership is a DNS TXT at `_forge-challenge.<hostname>` before Caddy routes it. Verified domains become dedicated Caddy sites with `tls { issuer acme }` (Let's Encrypt). `*.localhost` and `/d/{id}/` stay on catch-all `:80` / `:443` with `tls internal`; `auto_https disable_redirects` keeps certificate management on for named sites. ACME certs persist in the Caddy `/data` volume. Not wildcards, not DNS-01, not GitHub, not publishing `:2019`.
 
 ### Increment 7.7 — GitHub OAuth + webhooks + auto deploy (COMPLETE)
 
@@ -406,10 +406,18 @@ The previous container is kept until every required service is live (migration 0
   acceptance, duplicate delivery, saved-plan recovery, fresh-sweeper recovery,
   and cross-project authorization. Full `go test ./... -count=1`, `go vet ./...`,
   and `go build ./...` passed.
-- [ ] Run the added PostgreSQL atomicity, concurrency, and lease/restart
-  integration tests, plus Redis integration: local services refused connections.
-- [ ] Run race checks with a compatible 64-bit C compiler: installed GCC cannot
-  compile 64-bit code.
+- [x] Run the added PostgreSQL atomicity, concurrency, and lease/restart
+  integration tests, plus Redis integration. Verified 2026-12-11 on branch
+  `fix/health-baseline` against a `forge_test` database and local Redis:
+  `go test ./... -count=1 -v` gave 500 passed, 0 failed, 10 skipped (nine
+  Windows-symlink tests that pass in Linux, one opt-in acceptance test). The
+  backup restore round trip ran too (see `docs/audit/HEALTH_REPORT.md`).
+- [x] Run race checks with a compatible 64-bit C compiler: installed GCC cannot
+  compile 64-bit code, so the race detector runs in a `golang:1.25` container
+  (`go test -race -p 2 -count=1`, package groups one at a time, with Postgres
+  `forge_test` and Redis reachable). Passed with no data race on the 7.17 branch
+  head; an earlier run on `golang:1.22` at 5c9558b skipped the Postgres tests.
+  See `docs/audit/HEALTH_REPORT.md` and `docs/audit/CHECKPOINT_7.17.md`.
 - [ ] Verify actual process crashes and a real GitHub push end to end. Docker
   Desktop and a public webhook test environment were unavailable.
 
@@ -457,6 +465,37 @@ Authorized in chat as the first of the remaining Phase 7 increments. The doctor 
 
 Verified by `go test ./internal/detect/ ./internal/githubapi/ ./internal/deploy/ -count=1` and `go vet` on those packages. No live deploy was run.
 
+### Increment 7.17 — container usage telemetry (IMPLEMENTED, checkpoint pending)
+
+Authorized in chat as the first of increments 7.17–7.24 (Autopilot and Trust Layer). Plan: `docs/audit/PLAN_7.17.md`. The worker samples CPU, memory and process count of the live containers it started, every 30 seconds, with `docker stats`; containers are identified by Forge-set Docker labels that are cross-checked against the deployment row, never trusted alone. Samples are kept for 7 days. An owner-only read route and a read-only dashboard panel show them. 7.17 only measures: it changes no limit and recommends nothing (7.18). Adds one migration (0026) and a `--label` set on `docker run`, so containers started before this change have no labels and are not sampled until their application redeploys.
+
+Unit, Postgres integration and race tests pass, and a real labelled container was sampled end to end with a throwaway test. A full deploy through the real API, worker and Caddy, and the dashboard card in a browser, were run and recorded in `docs/audit/OVERNIGHT_REPORT.md`. Waiting for the owner's checkpoint review; 7.18 is not started.
+
+### Increment 7.18 — right-sizing recommendations (PROPOSED: not approved, not started)
+
+Proposal only. Nothing here is authorized until the owner approves the three numbers below. It reads the 7.17 samples and says what limits an application could use. It never changes a limit (applying is 7.19) and every saving is an estimate of reserved capacity, not an invoice.
+
+**Shape.** A pure function `rightsize.Recommend(samples, limits, now)` in a new `internal/rightsize` package; a read-only owner route `GET /applications/{id}/recommendation` (same 404 for wrong owner and unknown id, built on `loadApplication`); a card under the usage card. Bounds come from `store.ValidateResources` (memory 64–2048 MB, CPU 100–2000 millicores, pids 32–1024), so a recommendation can always be applied later without a validation error. Tests first: idle, steady, spike, mixed limits, too few samples, a recent deploy, and the owner 404.
+
+**Proposed numbers and why.**
+
+| Setting | Proposal | Reason |
+|---|---|---|
+| Memory headroom | observed **maximum** x 1.30, rounded up to 32 MiB | Memory is not compressible: exceeding the cap is an OOM kill, not a slowdown. So size from the peak, not p95, and keep a margin for a day not yet seen. |
+| CPU headroom | **p95** x 1.50, rounded up to 50 millicores | CPU over the cap is throttled, not killed, so a rare spike costs latency, not an outage. p95 ignores a one-off burst; 1.5 covers growth. |
+| Minimum window | **24 hours** between the first and last sample of the current release; "high confidence" at 7 days (the retention) | One full daily cycle is the least that can show a quiet night and a busy afternoon. Less than that would recommend from one part of the day. |
+| Minimum sample count | **2,000 samples** (about 70% of the 2,880 a 24 h window holds at 30 s) | Tolerates worker restarts and lost ticks (7.17 skips a tick when Docker fails) without accepting a window that is mostly gaps. |
+| Minimum change | only suggest when the new value differs from the current one by **20% or more** | Avoids flapping advice from noise, and a recommendation to move 256 MiB to 250 MiB. |
+| Floor of idle apps | an idle container reads 0 millicores (sub-millicore rounds down), so CPU recommends the 100 minimum | The bound is the real limit; do not invent a lower number. |
+
+**Gaps this design must handle (found while building 7.17).**
+1. Samples store the memory cap but **not** the CPU cap, and resources are not snapshotted on the deployment row. A window can therefore mix limits. Memory: use only samples whose `mem_limit_bytes` equals the current setting. CPU: use only samples of releases started after the application's resources last changed; if that cannot be known, say "not enough data" rather than guess. Whether to add a resource snapshot to `deployments` (a migration) is a decision for the owner, not assumed here.
+2. A 30 s sample cannot see a burst shorter than 30 s; the card must say so.
+3. Do not recommend during or right after a deploy: ignore the first sampling window of a new release.
+4. Show "at risk" (memory at 90% of the cap in any sample) separately and sooner than the 24 h minimum, because that warning is about safety, not savings. Proposed, optional.
+
+Verified when implemented by: unit tests of the function, an owner-404 test, and one real run against a deployed sample. Not started.
+
 ### Remaining capabilities (do not implement the list at once)
 
 - Zero-downtime **canary** (weighted split) **on top of rolling + rollback**
@@ -479,34 +518,58 @@ Each increment has tests and a security review. Rollback + new strategy coexist.
 
 ---
 
-## 11. Phase 8 — Cloud / AWS Readiness and Deployment
+## 11. Phase 8 — Oracle Cloud Always Free
 
-**Status: FUTURE.** Do not implement until `START PHASE 8`.
+**Status: IN PROGRESS** (authorized in chat as `START PHASE 8`, retargeted from the earlier AWS-first wording). No OCI tenancy has been created by this repository. Do not run `terraform apply` or `terraform destroy` without a separate operator approval. Do not create paid resources.
 
 ### Objective
 
-Run the **same roles** on AWS inside the Free Tier envelope (`docs/ARCHITECTURE.md` section 11). No rewrite into a different product.
+Run the **same roles** (API, worker, PostgreSQL, Redis, Docker, Caddy, Next.js dashboard) on one Oracle Cloud Infrastructure Ampere A1 virtual machine inside the Always Free allowance. No Kubernetes, no paid load balancer, no paid managed database, no NAT Gateway.
+
+`deploy/aws/` and `docs/AWS.md` remain the earlier single-host package. They are not the Phase 8 target and must not be applied as if they were Oracle.
 
 ### Prerequisites
 
-Phase 5. Prefer Phase 6 if more than one worker is in scope. Explicit operator authorization for AWS accounts and spend.
+Phases 5 and 6 are already in the codebase. The operator must own the DNS zone used for `console` and application hostnames. `forge.com` is an example, not a claim that this repository owns that domain. Set `FORGE_APPS_DOMAIN` and `FORGE_CONTROL_HOST` to the zone the operator controls.
 
-### Capabilities
+### Capabilities in progress
 
-- Documented mapping: API, PostgreSQL, queue, worker, runtime, proxy
-- Adapters behind existing interfaces (`JobQueue`, store, runtime, proxy)
-- Idle-cheap, no NAT Gateway as default, cleanup of unused resources
-- Self-hosted Compose remains valid
+- Password registration closed after the first owner (`FORGE_ALLOW_SIGNUP` defaults off)
+- Session cookie `Secure` when `FORGE_PUBLIC_BASE` is `https://`
+- `deploy/oci/` configuration for one `VM.Standard.A1.Flex` at most 2 OCPUs and 12 GB, ports 80/443, SSH restricted to an operator CIDR, and no public database, API, or Caddy admin port
+- Host installer `deploy/oci/install-forge.sh` (`install`, `check`, `rollback`), systemd units, a loopback Caddyfile, and a backup timer that does not delete older dumps. Syntax-checked only. Not executed on Ubuntu.
+- Operator guide in `docs/ORACLE_DEPLOYMENT.md` and the blocked smoke procedure in `docs/OCI_ACCEPTANCE.md`
+
+### Still not done
+
+- No `terraform apply` has been run
+- No ARM64 build of a user application has been verified here
+- No public HTTPS name has been issued
+- No GitHub.com webhook has been delivered to a public Forge
+- Wildcard DNS-01 certificates are not implemented
+- systemd install on a real Ubuntu ARM host is not verified
 
 ### Security requirements
 
-IAM least privilege. No long-lived keys in git. Workloads still untrusted. Cloud does not justify `--privileged` or Docker socket mounts.
+No long-lived cloud keys in git. Workloads stay untrusted. The Docker socket is not mounted into an internet-facing application container. A shared Docker host is not strong isolation against hostile build code. First deployment is trusted, allowlisted repositories only.
 
 ### Verification / exit criteria
 
-A named, authorized deploy that an operator can tear down. Cost assumptions documented. Local path still works.
+A named operator deploy the operator can tear down, staying inside Always Free limits, with local `go test` still passing. Cost assumptions documented. Until a real VM exists, Phase 8 is not complete.
 
-**Do not start this phase as a side effect of documenting it.**
+**Documenting this phase is not permission to provision it.**
+
+### Proposed change: run tenant workloads on k3s (not accepted)
+
+`docs/adr/0004-run-tenant-workloads-on-k3s.md` proposes replacing the Docker and Caddy host above with single-node k3s on the same Always Free VM. The text above stays in force until the owner accepts it. Docker Compose remains a supported mode either way (`FORGE_RUNTIME=docker|k8s`, default `docker`). Milestones are in `docs/DEPLOY_PLAN.md`; each needs its own `START M<n>`.
+
+- [ ] M0 decide and prepare (baseline and ADR drafted; owner decisions, domain and Oracle account outstanding)
+- [ ] M1 cluster up
+- [ ] M2 ingress and TLS
+- [ ] M3 registry and builder
+- [ ] M4 Kubernetes adapters
+- [ ] M5 control plane on the cluster
+- [ ] M6 first git push deploy
 
 ---
 
@@ -604,6 +667,8 @@ Before moving forward:
 **Phase 6 — COMPLETE** (authorized `START PHASE 6`)
 
 **Phase 7 — IN PROGRESS** (authorized `START PHASE 7`). Increments 7.1–7.16 are done. The status paragraph in section 10 is authoritative.
+
+**Phase 8 — IN PROGRESS** (authorized in chat as Oracle Always Free, replacing the AWS-first target). No tenancy has been provisioned. `deploy/aws/` is historical. See section 11. Phase 8 is not complete.
 
 Increment 0.1 (done): loopback Postgres + Redis, Go API `GET /health`.
 

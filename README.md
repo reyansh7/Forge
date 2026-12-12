@@ -1,87 +1,190 @@
+<div align="center">
+
 # Forge
 
-Self-hosted Platform-as-a-Service. See `AGENTS.md` and `docs/` for architecture, roadmap, and development rules.
+**A self-hosted Platform-as-a-Service, built from first principles.**
 
-## Current status (Phase 7 in progress — 7.1–7.7)
+`git push` → detect → build → isolate → health check → route → observe
 
-Local PaaS workflow on one machine (or a second worker process), with operator identity:
+[![CI](https://github.com/reyansh7/Forge/actions/workflows/ci.yml/badge.svg)](https://github.com/reyansh7/Forge/actions/workflows/ci.yml)
+![Go](https://img.shields.io/badge/Go-1.26.12-00ADD8?logo=go&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-15-000000?logo=nextdotjs&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-7-DC382D?logo=redis&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-runtime-2496ED?logo=docker&logoColor=white)
 
-```text
-Dashboard / curl → Go API (session required) → PostgreSQL (users, projects, applications, settings, env, links, volumes, deployments, nodes, audit)
-                         → scheduler → Redis LIST forge:jobs:{node_id} → that worker
-                                      → detect / docker build / docker run (+ env, named volumes per environment, cap-drop)
-                                      → health check → Caddy → /d/{id}/, {slug}.localhost, {slug}-preview.localhost
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Features](#features) · [Security](#security-model) · [Docs](#documentation)
+
+</div>
+
+---
+
+Forge is a small alternative to Railway, Render and Heroku that runs on your own
+machine. It is a learning project about infrastructure: deployment sagas,
+queues, container isolation, reverse proxies and failure recovery.
+
+> **Status:** works locally with Docker Compose. The Oracle Cloud package in
+> [`deploy/oci/`](deploy/oci/) has **not** been run on a real server yet, and
+> there is no hosted version.
+
+## How it works
+
+```mermaid
+flowchart LR
+    U([Dashboard · curl · GitHub webhook]) --> API[Go API]
+    API --> PG[(PostgreSQL)]
+    API --> Q[(Redis queue<br/>per node)]
+    Q --> W[Go worker]
+    W --> D[Detect and build<br/>Docker]
+    D --> R[Run container<br/>with limits]
+    R --> H{Healthy?}
+    H -- yes --> C[Caddy switches route]
+    H -- no --> K[Previous release<br/>keeps serving]
+    C --> V([Your app])
+    W --> PG
 ```
 
-- PostgreSQL, Redis, and Caddy via Docker Compose, bound to `127.0.0.1`
-- Postgres host port **15432** (avoids a Windows Postgres on 5432)
-- Go API on `127.0.0.1:8080` (HTTP by default; optional TLS via `cmd/forge-cert`)
-- Caddy apps: HTTP `127.0.0.1:9080`, HTTPS `127.0.0.1:9443` (Caddy local CA)
-- Go worker consumes `example` and `deploy` jobs
-- Next.js dashboard on `127.0.0.1:3000` (proxies `/forge-api` to the API)
+PostgreSQL is the source of truth for deployment state. Redis only carries jobs,
+so a queued deployment whose job is lost can be retried.
 
-A project groups applications and belongs to the operator who created it. Each application has its own git URL, env vars, settings (`root_directory`, `health_path`, optional `.localhost` slug), and up to two live environments (`production` and `preview`). Creating a project also creates a default application named `app`.
+## Features
 
-Phase 6 adds worker registration, heartbeat, placement (`internal/schedule`), and per-node queues. Phase 7.1 adds same-project **service links**. Phase 7.2 adds **persistent named volumes** (Docker volumes, not host binds). Phase 7.3 adds **preview vs production** (`{slug}-preview.localhost`, isolated LIVE rows). Phase 7.4 adds **rolling deploy** (new container beside LIVE, Caddy switch after health). Phase 7.5 mounts those volumes on preview under a distinct Docker name and keeps them across rolling cutover. Phase 7.6 adds **custom domains** (DNS TXT ownership, Caddy ACME). Phase 7.7 adds **GitHub OAuth + webhooks + auto deploy** (same TypeDeploy pipeline; tokens never reach the dashboard). Phase 5 already had opt-in API TLS, Caddy HTTPS on loopback, AES-GCM env-at-rest, quotas, deploy rate limits, and `go run ./cmd/backup`. See `docs/DISASTER_RECOVERY.md` and `docs/UPGRADES.md`. It does **not** include a secret vault, live container migration, cron, or GitHub Actions. Name the next Phase 7 increment when you want it.
+| | |
+|---|---|
+| **Deploys** | Push-to-deploy through GitHub OAuth and signed webhooks, rolling cutover, health-gated releases, rollback without a rebuild |
+| **Builds** | Your own Dockerfile, or a generated recipe for Node, Python, Go, Rust, Java, .NET, PHP, Ruby, C/C++ and static sites |
+| **Projects** | Several applications per project, service links, persistent named volumes, separate preview and production |
+| **Routing** | `*.localhost` hostnames, custom domains with DNS ownership checks and automatic certificates |
+| **Operations** | Multiple workers with heartbeat and placement, runtime logs, usage sampling, read-only right-sizing suggestions, database backup |
 
-Redis jobs are still transient. Deployment *status* is in PostgreSQL. A queued row whose job Redis dropped can be re-queued (`POST /deployments/{id}/retry`); the worker runs only the job id stored on that row.
+Which combinations have actually been exercised is recorded in the
+[compatibility matrix](docs/COMPATIBILITY_MATRIX.md) and the
+[completion audit](docs/COMPLETION_AUDIT.md).
 
-### Prerequisites
+**Not included:** a secret vault, live container migration, cron jobs, or CI
+pipelines for your apps.
 
-- [Go 1.22+](https://go.dev/dl/) on `PATH`
-- Docker Desktop (daemon running)
-- Node.js 20+ for the dashboard
-- `git` on `PATH` if you deploy an `https://` repository
+## Quick start
 
-### Run
+**You need:** [Go 1.26.12](https://go.dev/dl/) (an older Go 1.21+ downloads it by
+itself unless `GOTOOLCHAIN=local`), Docker with the daemon running, Node.js 20+,
+and `git`.
+
+The commands are PowerShell.
+
+**1. Start the data services and the API**
 
 ```powershell
 copy .env.example .env
 docker compose up -d
-$env:Path = "C:\Program Files\Go\bin;" + $env:Path
-go test ./...
 go run ./cmd/api
 ```
 
-Another terminal:
+**2. Start a worker** (second terminal)
 
 ```powershell
-$env:Path = "C:\Program Files\Go\bin;" + $env:Path
 go run ./cmd/worker
 ```
 
-Dashboard (optional):
+**3. Start the dashboard** (third terminal)
 
 ```powershell
 cd web
-npm install
+npm ci
 npm run dev
 ```
 
-Open `http://127.0.0.1:3000`. First visit creates the operator (`/login`). Then create a project (`forge://hello`), open the default application, then Deploy. When status is `live`, open the `public_url`.
+Open <http://127.0.0.1:3000>. The first visit creates the operator account.
+Create a project with the repository URL `forge://hello` (a bundled sample, no
+network needed), open its `app` application and press **Deploy**. When the
+status is `live`, open the URL shown.
+
+<details>
+<summary><b>Do the same with the API</b></summary>
 
 ```powershell
 curl.exe http://127.0.0.1:8080/health
 curl.exe -X POST http://127.0.0.1:8080/auth/bootstrap -H "Content-Type: application/json" -d "{\"username\":\"operator\",\"password\":\"choose-a-long-password\"}"
-# Use the returned token (or skip bootstrap and POST /auth/login after the first operator exists):
+# Use the returned token. After the first operator exists, use POST /auth/login.
 curl.exe -X POST http://127.0.0.1:8080/projects -H "Content-Type: application/json" -H "Authorization: Bearer <token>" -d "{\"name\":\"hello\",\"repository_url\":\"forge://hello\"}"
 curl.exe http://127.0.0.1:8080/projects/<project-id>/applications -H "Authorization: Bearer <token>"
 curl.exe -X POST http://127.0.0.1:8080/applications/<application-id>/deployments -H "Content-Type: application/json" -H "Authorization: Bearer <token>" -d "{}"
 ```
 
-`forge://hello` copies the bundled sample in `internal/runtime/testdata/hello` (not a network fetch). `https://` remotes are cloned with git; loopback/private resolved hosts are rejected.
+</details>
 
-### Two workers on this machine (Phase 6 lab)
+<details>
+<summary><b>Run a second worker on the same machine</b></summary>
 
-1. Start API and the default worker as above (`FORGE_NODE_NAME` defaults to `local`; no token).
-2. Open Observe or `POST /nodes` with `{"name":"lab2"}`. Copy the join token once.
-3. In a third terminal:
+1. Start the API and the default worker as above (`FORGE_NODE_NAME` defaults to
+   `local` and needs no token).
+2. Open Observe, or `POST /nodes` with `{"name":"lab2"}`. Copy the join token; it
+   is shown once.
+3. In another terminal:
 
 ```powershell
-$env:Path = "C:\Program Files\Go\bin;" + $env:Path
 $env:FORGE_NODE_NAME = "lab2"
 $env:FORGE_NODE_TOKEN = "<join-token>"
 go run ./cmd/worker
 ```
 
-The scheduler places the next deploy on a ready node under the inflight cap. Killing one worker marks it `dead` after ~45s; PostgreSQL stays. Move work with Stop, then Deploy — not live migrate. Do not publish Caddy admin (`:2019`) on the LAN.
+The scheduler places the next deploy on a ready node under its in-flight cap. A
+stopped worker is marked `dead` after about 45 seconds. To move an app, stop it
+and deploy again; containers are not migrated.
+
+</details>
+
+### Default local addresses
+
+| Service | Address |
+|---|---|
+| Dashboard | `127.0.0.1:3000` |
+| API | `127.0.0.1:8080` |
+| Apps (HTTP / HTTPS) | `127.0.0.1:9080` / `127.0.0.1:9443` |
+| PostgreSQL | `127.0.0.1:15432` |
+
+## Security model
+
+Deployed code is treated as untrusted.
+
+- Services bind to loopback by default.
+- App containers get memory, CPU and process limits and dropped capabilities.
+  They never get the Docker socket or `--privileged`.
+- Environment values are encrypted at rest with AES-GCM.
+- Git URLs that resolve to loopback or private addresses are rejected.
+- Accessing another owner's resources returns `404`.
+
+Containers share the host kernel, and builds run repository code. **Only deploy
+repositories you trust.** Never expose the Caddy admin port (`2019`).
+
+## Repository layout
+
+```text
+cmd/        api, worker, backup, forge-cert
+internal/   deploy (saga), detect, httpapi, store, runtime, proxy, queue, schedule, ...
+web/        Next.js dashboard
+deploy/     Caddy, AWS and Oracle Cloud packages
+docs/       architecture, roadmap, decisions, runbooks
+```
+
+## Development
+
+```powershell
+go build ./...
+go vet ./...
+go test ./... -count=1
+```
+
+Database and queue tests need the Compose services and a `FORGE_DATABASE_URL`
+whose database name ends in `_test`.
+
+## Documentation
+
+| Read | For |
+|---|---|
+| [Architecture](docs/ARCHITECTURE.md) | How the pieces fit and why |
+| [Roadmap](docs/ROADMAP.md) | What is done and what is next |
+| [Decisions](docs/adr/) | Architecture decision records |
+| [Disaster recovery](docs/DISASTER_RECOVERY.md) · [Upgrades](docs/UPGRADES.md) | Backups, restore, schema changes |
+| [Oracle deployment](docs/ORACLE_DEPLOYMENT.md) | Step-by-step apply guide (not yet run) |
+| [Development rules](docs/DEVELOPMENT_RULES.md) · [Agent contract](AGENTS.md) | How changes are made |

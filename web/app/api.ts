@@ -1,3 +1,5 @@
+import type { Recommendation } from "./recommendation-state";
+
 export type Project = {
   id: string;
   name: string;
@@ -155,8 +157,20 @@ export type AuthSession = {
   user: AuthUser;
 };
 
-export function authStatus(): Promise<{ bootstrap_required: boolean }> {
-  return apiFetch("/forge-api/auth/status").then((r) => parse<{ bootstrap_required: boolean }>(r));
+export function authStatus(): Promise<{
+  bootstrap_required: boolean;
+  signup_open: boolean;
+  setup_token_required: boolean;
+  setup_locked: boolean;
+}> {
+  return apiFetch("/forge-api/auth/status").then((r) =>
+    parse<{
+      bootstrap_required: boolean;
+      signup_open: boolean;
+      setup_token_required: boolean;
+      setup_locked: boolean;
+    }>(r),
+  );
 }
 
 export async function bootstrap(username: string, password: string): Promise<AuthSession> {
@@ -168,12 +182,17 @@ export async function bootstrap(username: string, password: string): Promise<Aut
   }).then((r) => parse<AuthSession>(r));
 }
 
-export async function signup(username: string, password: string, password_confirm: string): Promise<AuthSession> {
+export async function signup(
+  username: string,
+  password: string,
+  password_confirm: string,
+  setup_token = "",
+): Promise<AuthSession> {
   await dropBrowserSession();
   return apiFetch("/forge-api/auth/signup", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password, password_confirm }),
+    body: JSON.stringify({ username, password, password_confirm, setup_token }),
   }).then((r) => parse<AuthSession>(r));
 }
 
@@ -746,6 +765,42 @@ export function getApplicationLogs(
   return apiFetch(
     withEnvironment(`/forge-api/applications/${applicationId}/logs?tail=${tail}`, environment),
   ).then((r) => parse<AppLogs>(r));
+}
+
+export type UsageSummary = {
+  samples: number;
+  cpu_millis: { avg: number; p95: number; max: number };
+  mem_used_bytes: { avg: number; p95: number; max: number };
+  pids_max: number;
+};
+
+export type UsagePoint = {
+  t: string;
+  cpu_millis: number;
+  mem_used_bytes: number;
+  mem_limit_bytes: number;
+  pids: number;
+};
+
+export type UsageSeries = {
+  deployment_id: string;
+  points: UsagePoint[];
+  summary: UsageSummary;
+};
+
+/** Container CPU/memory samples for one application (increment 7.17). */
+export function getApplicationUsage(
+  applicationId: string,
+  window: "1h" | "24h" | "7d",
+): Promise<{ window: string; series: UsageSeries[] }> {
+  return apiFetch(`/forge-api/applications/${applicationId}/usage?window=${window}`).then((r) =>
+    parse<{ window: string; series: UsageSeries[] }>(r),
+  );
+}
+
+/** Read-only right-sizing suggestion (increment 7.18). Changes nothing. */
+export function getApplicationRecommendation(applicationId: string): Promise<Recommendation> {
+  return apiFetch(`/forge-api/applications/${applicationId}/recommendation`).then((r) => parse<Recommendation>(r));
 }
 
 export function getApplicationHealth(

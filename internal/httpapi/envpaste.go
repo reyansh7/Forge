@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -125,7 +126,11 @@ func (s *Server) saveOneEnvPaste(ctx context.Context, apps *[]store.Application,
 	}
 	if err := s.Apps.MergeEnvVars(ctx, target.ID, vars); err != nil {
 		s.logger().Error("merge env failed", "err", err, "application_id", target.ID)
-		result.Issues = append(result.Issues, "could not save environment")
+		message := "could not save environment"
+		if errors.Is(err, store.ErrEnvValueTooLong) {
+			message = err.Error()
+		}
+		result.Issues = append(result.Issues, message)
 		return result
 	}
 	result.ApplicationID = target.ID

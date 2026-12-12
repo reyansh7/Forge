@@ -1,0 +1,7 @@
+[Unit]
+Description=Forge control-plane database dump
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/backup-forge.sh

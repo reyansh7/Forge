@@ -1,0 +1,19 @@
+#cloud-config
+# First boot only. Installs Docker and leaves Forge itself uninstalled.
+# The operator copies the repository and the production env file after SSH.
+# This file must not contain API keys, database passwords, or GitHub secrets.
+
+package_update: true
+packages:
+  - ca-certificates
+  - docker.io
+  - git
+  - unattended-upgrades
+
+groups:
+  - docker
+
+runcmd:
+  - systemctl enable --now docker
+  # No UFW here: Oracle warns it can stop its Ubuntu images booting. The
+  # image already allows SSH only; install-forge.sh opens 80 and 443.

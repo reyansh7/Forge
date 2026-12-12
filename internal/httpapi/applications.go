@@ -668,7 +668,7 @@ func (s *Server) putEnv(w http.ResponseWriter, r *http.Request) {
 	if err := s.Apps.PutEnvVar(ctx, app.ID, req.Key, req.Value); err != nil {
 		// The 32-var cap is a client error. Other failures stay generic
 		// so a driver string cannot leak into the body.
-		if err.Error() == "at most 32 environment variables per application" {
+		if err.Error() == "at most 32 environment variables per application" || errors.Is(err, store.ErrEnvValueTooLong) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}

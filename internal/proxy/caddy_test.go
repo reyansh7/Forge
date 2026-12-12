@@ -119,7 +119,7 @@ func TestRenderCaddyfileCustomDomainACME(t *testing.T) {
 		Environment:   store.EnvProduction,
 		Status:        store.DomainActive,
 	}}))
-	if !strings.Contains(raw, "auto_https off") || !strings.Contains(raw, "tls internal") {
+	if !strings.Contains(raw, "tls internal") {
 		t.Fatalf("localhost TLS contract changed: %s", raw)
 	}
 	if !strings.Contains(raw, `header_regexp host (?i)^hello\.localhost(?::\d+)?$`) {
@@ -193,5 +193,32 @@ func TestPlatformHostsStayOffUntilZoneIsSet(t *testing.T) {
 	site := controlPlaneSite("forge.com", "console.forge.com", "host.docker.internal:3000")
 	if !strings.Contains(site, "https://console.forge.com") || !strings.Contains(site, "issuer acme") {
 		t.Fatal(site)
+	}
+}
+
+func TestAdminBindLineRejectsInjection(t *testing.T) {
+	line, err := AdminBindLine("")
+	if err != nil || line != "0.0.0.0:2019" {
+		t.Fatalf("default = %q %v", line, err)
+	}
+	line, err = AdminBindLine("127.0.0.1:2019")
+	if err != nil || line != "127.0.0.1:2019" {
+		t.Fatalf("loopback = %q %v", line, err)
+	}
+	if _, err := AdminBindLine("127.0.0.1:2019\n:80"); err == nil {
+		t.Fatal("newline must not enter the Caddyfile")
+	}
+}
+
+// auto_https off also disables certificate management for named sites, so an
+// `issuer acme` block would never request a certificate. Only the redirects
+// may be disabled. Verified against caddy 2.11.9.
+func TestRenderCaddyfileKeepsCertificateManagement(t *testing.T) {
+	raw := string(RenderCaddyfile("127.0.0.1", nil))
+	if strings.Contains(raw, "auto_https off") {
+		t.Fatalf("auto_https off stops ACME for every named site: %s", raw)
+	}
+	if !strings.Contains(raw, "auto_https disable_redirects") {
+		t.Fatalf("missing auto_https disable_redirects: %s", raw)
 	}
 }

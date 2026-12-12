@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
-import { login, setSessionToken, signup } from "../api";
+import { authStatus, login, setSessionToken, signup } from "../api";
 import { PipelineViz } from "../pipeline-viz";
 import { SplitHeading } from "../split";
 
@@ -37,6 +37,10 @@ export default function LoginPage() {
   const [signUpConfirm, setSignUpConfirm] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<"signin" | "signup" | "">("");
+  const [signupOpen, setSignupOpen] = useState(false);
+  const [setupTokenRequired, setSetupTokenRequired] = useState(false);
+  const [setupLocked, setSetupLocked] = useState(false);
+  const [setupToken, setSetupToken] = useState("");
   const panelRef = useRef<HTMLDivElement>(null);
   const firstPanel = useRef(true);
 
@@ -54,6 +58,16 @@ export default function LoginPage() {
       setError("GitHub sign-in did not finish. Try Continue with GitHub again.");
     }
     window.addEventListener("hashchange", sync);
+    void authStatus()
+      .then((status) => {
+        setSignupOpen(status.signup_open);
+        setSetupTokenRequired(status.setup_token_required);
+        setSetupLocked(status.setup_locked);
+        if (!status.signup_open) {
+          setPanel("signin");
+        }
+      })
+      .catch(() => setSignupOpen(false));
     return () => window.removeEventListener("hashchange", sync);
   }, []);
 
@@ -123,7 +137,7 @@ export default function LoginPage() {
       return;
     }
     try {
-      await finish(await signup(signUpName, signUpPassword, signUpConfirm));
+      await finish(await signup(signUpName, signUpPassword, signUpConfirm, setupToken));
     } catch (err) {
       setError(err instanceof Error ? err.message : "sign-up failed");
     } finally {
@@ -151,22 +165,26 @@ export default function LoginPage() {
       </section>
 
       <div ref={panelRef} className="auth-panel">
-        <h2>{panel === "signup" ? "Create your account" : "Welcome back"}</h2>
+        <h2>{panel === "signup" && signupOpen ? "Create the owner account" : "Welcome back"}</h2>
         <p className="sub">
-          {panel === "signup"
-            ? "Each account only sees projects it creates. Passwords are stored as a bcrypt hash."
-            : "Sign in to your Forge control plane."}
+          {panel === "signup" && signupOpen
+            ? "This first password account owns the control plane. Further password signups stay closed unless the operator sets FORGE_ALLOW_SIGNUP."
+            : setupLocked
+              ? "This server has no owner yet. Public setup is locked until FORGE_SETUP_TOKEN is set on the server and the API is restarted."
+              : "Sign in to your Forge control plane. Password registration is closed after the first owner exists."}
         </p>
 
-        <div className="segmented" role="group" aria-label="Account mode">
-          <span className="segmented-thumb" aria-hidden="true" />
-          <button type="button" aria-pressed={panel === "signin"} onClick={showSignIn}>
-            Sign in
-          </button>
-          <button type="button" aria-pressed={panel === "signup"} onClick={showSignUp}>
-            Create account
-          </button>
-        </div>
+        {signupOpen ? (
+          <div className="segmented" role="group" aria-label="Account mode">
+            <span className="segmented-thumb" aria-hidden="true" />
+            <button type="button" aria-pressed={panel === "signin"} onClick={showSignIn}>
+              Sign in
+            </button>
+            <button type="button" aria-pressed={panel === "signup"} onClick={showSignUp}>
+              Create account
+            </button>
+          </div>
+        ) : null}
 
         <a className="btn btn-github" href="/forge-api/auth/github">
           <GitHubIcon />
@@ -181,17 +199,23 @@ export default function LoginPage() {
 
         {error === "invalid-credentials" ? (
           <p className="error">
-            Invalid name or password. If you do not have an account yet,{" "}
-            <a href="#signup" onClick={showSignUp}>
-              create an account
-            </a>
-            .
+            Invalid name or password.
+            {signupOpen ? (
+              <>
+                {" "}
+                If this server has no owner yet,{" "}
+                <a href="#signup" onClick={showSignUp}>
+                  create the owner account
+                </a>
+                .
+              </>
+            ) : null}
           </p>
         ) : error ? (
           <p className="error">{error}</p>
         ) : null}
 
-        {panel === "signin" ? (
+        {panel !== "signup" || !signupOpen ? (
           <form key="signin" className="auth-form" onSubmit={onSignIn}>
             <label htmlFor="signin-name">Name</label>
             <input
@@ -220,6 +244,21 @@ export default function LoginPage() {
           </form>
         ) : (
           <form key="signup" id="signup" className="auth-form" onSubmit={onSignUp}>
+            {setupTokenRequired ? (
+              <>
+                <label htmlFor="signup-setup">Setup token</label>
+                <input
+                  id="signup-setup"
+                  name="setup-token"
+                  type="password"
+                  autoComplete="off"
+                  value={setupToken}
+                  onChange={(e) => setSetupToken(e.target.value)}
+                  required
+                />
+                <p className="hint">This is the server&apos;s FORGE_SETUP_TOKEN. It is not your password, and it is only used to create the first owner.</p>
+              </>
+            ) : null}
             <label htmlFor="signup-name">Name</label>
             <input
               id="signup-name"

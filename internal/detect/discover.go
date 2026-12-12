@@ -236,6 +236,17 @@ func discoverAt(repo, rel string, out *[]Service) error {
 		})
 		return nil
 	}
+	if archErr := RejectForeignPlatform(dir); archErr != nil {
+		*out = append(*out, Service{
+			Name:       serviceName(rel, ""),
+			Root:       rel,
+			Kind:       string(got.Kind),
+			Deployable: false,
+			Detail:     archErr.Error(),
+			Diagnoses:  CompareEnv(dir, nil, false),
+		})
+		return nil
+	}
 	diags := CompareEnv(dir, nil, false)
 	*out = append(*out, Service{
 		Name:       serviceName(rel, ""),

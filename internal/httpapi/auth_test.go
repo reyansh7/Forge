@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -143,11 +144,111 @@ func TestSignupCreatesAccountAndSession(t *testing.T) {
 
 	rec2 := httptest.NewRecorder()
 	req2 := httptest.NewRequest(http.MethodPost, "/auth/signup", bytes.NewReader(
-		[]byte(`{"username":"newbie","password":"long-enough-password","password_confirm":"long-enough-password"}`),
+		[]byte(`{"username":"second","password":"long-enough-password","password_confirm":"long-enough-password"}`),
 	))
 	srv.Handler().ServeHTTP(rec2, req2)
-	if rec2.Code != http.StatusConflict {
-		t.Fatalf("duplicate = %d", rec2.Code)
+	if rec2.Code != http.StatusForbidden {
+		t.Fatalf("second signup = %d body=%s", rec2.Code, rec2.Body.String())
+	}
+}
+
+func TestSignupStaysOpenWhenOperatorAllowsIt(t *testing.T) {
+	auth := newMemAuth()
+	srv := &Server{Postgres: stubPing{}, Redis: stubPing{}, Auth: auth, AllowSignup: true}
+	body := func(name string) *http.Request {
+		return httptest.NewRequest(http.MethodPost, "/auth/signup", bytes.NewReader(
+			[]byte(`{"username":"`+name+`","password":"long-enough-password","password_confirm":"long-enough-password"}`),
+		))
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, body("first"))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("first = %d", rec.Code)
+	}
+	rec2 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec2, body("second"))
+	if rec2.Code != http.StatusCreated {
+		t.Fatalf("second = %d body=%s", rec2.Code, rec2.Body.String())
+	}
+}
+
+func TestSessionCookieIsSecureWhenPublicBaseIsHTTPS(t *testing.T) {
+	srv := &Server{
+		Postgres:   stubPing{},
+		Redis:      stubPing{},
+		Auth:       newMemAuth(),
+		PublicBase: "https://console.example.com",
+		SetupToken: "local-setup-token-value",
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/auth/signup", bytes.NewReader(
+		[]byte(`{"username":"owner","password":"long-enough-password","password_confirm":"long-enough-password","setup_token":"local-setup-token-value"}`),
+	))
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	var secure bool
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			secure = c.Secure
+		}
+	}
+	if !secure {
+		t.Fatal("session cookie must be Secure when the public origin is https")
+	}
+}
+
+func TestPublicFirstOwnerRequiresSetupToken(t *testing.T) {
+	const token = "local-setup-token-value"
+	body := `{"username":"owner","password":"long-enough-password","password_confirm":"long-enough-password","setup_token":"%s"}`
+	srv := &Server{
+		Postgres:   stubPing{},
+		Redis:      stubPing{},
+		Auth:       newMemAuth(),
+		PublicBase: "https://console.example.com",
+		SetupToken: token,
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/auth/signup", bytes.NewReader([]byte(fmt.Sprintf(body, "wrong-setup-token"))))
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong token = %d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/auth/bootstrap", bytes.NewReader([]byte(`{"username":"owner","password":"long-enough-password"}`)))
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("bootstrap without token = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/auth/signup", bytes.NewReader([]byte(fmt.Sprintf(body, token))))
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("matching token = %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPublicFirstOwnerStaysLockedWithoutToken(t *testing.T) {
+	srv := &Server{
+		Postgres:   stubPing{},
+		Redis:      stubPing{},
+		Auth:       newMemAuth(),
+		PublicBase: "https://console.example.com",
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/auth/status", nil)
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"setup_locked":true`)) {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/auth/signup", bytes.NewReader(
+		[]byte(`{"username":"owner","password":"long-enough-password","password_confirm":"long-enough-password"}`),
+	))
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("signup = %d body=%s", rec.Code, rec.Body.String())
 	}
 }
 

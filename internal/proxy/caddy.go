@@ -45,6 +45,11 @@ type Caddy struct {
 	// host.docker.internal:3000. It is not an application container.
 	ControlHost     string
 	ControlUpstream string
+	// AdminBind is the address written into the generated Caddyfile.
+	// Empty keeps 0.0.0.0:2019, which Compose publishes only on
+	// 127.0.0.1. A host-installed Caddy on the VM must set
+	// 127.0.0.1:2019 so a config reload cannot listen on every interface.
+	AdminBind string
 }
 
 // DomainSource is the Caddy → application_domains boundary.
@@ -59,6 +64,28 @@ func (c Caddy) client() *http.Client {
 	return &http.Client{Timeout: 5 * time.Second}
 }
 
+// AdminBindLine is the host:port placed on Caddy's admin listener.
+// Empty means 0.0.0.0:2019, which local Compose publishes only on
+// loopback. The value is written into a Caddyfile, so whitespace and
+// braces are rejected rather than interpolated.
+func AdminBindLine(bind string) (string, error) {
+	bind = strings.TrimSpace(bind)
+	if bind == "" {
+		return "0.0.0.0:2019", nil
+	}
+	if strings.ContainsAny(bind, " \t\r\n{}") {
+		return "", fmt.Errorf("caddy admin bind contains whitespace or a block marker")
+	}
+	host, port, err := net.SplitHostPort(bind)
+	if err != nil || host == "" || port == "" {
+		return "", fmt.Errorf("caddy admin bind must be host:port")
+	}
+	if _, err := strconv.Atoi(port); err != nil {
+		return "", fmt.Errorf("caddy admin bind port is not a number")
+	}
+	return bind, nil
+}
+
 func (c Caddy) Apply(ctx context.Context, live []store.Deployment) error {
 	var domains []store.ApplicationDomain
 	if c.Domains != nil {
@@ -69,6 +96,11 @@ func (c Caddy) Apply(ctx context.Context, live []store.Deployment) error {
 		}
 	}
 	body := RenderCaddyfile(c.UpstreamHost, live, routableDomains(domains, c.AppsDomain))
+	line, err := AdminBindLine(c.AdminBind)
+	if err != nil {
+		return err
+	}
+	body = bytes.ReplaceAll(body, []byte("admin 0.0.0.0:2019"), []byte("admin "+line))
 	if site := controlPlaneSite(c.AppsDomain, c.ControlHost, c.ControlUpstream); site != "" {
 		body = append(body, []byte(site)...)
 	}
@@ -99,8 +131,8 @@ func (c Caddy) Apply(ctx context.Context, live []store.Deployment) error {
 // Deployment IDs must already be UUIDs; ports must be in range.
 //
 // .localhost and /d/{id}/ stay on the catch-all :80 / :443 listeners
-// with `tls internal` and `auto_https off` so loopback never hits
-// Let's Encrypt. Verified custom domains are separate site blocks
+// with `tls internal`. They name no host, so Caddy never asks Let's
+// Encrypt for a loopback name. Verified custom domains are separate site blocks
 // with `tls { issuer acme }` so Caddy obtains and renews certificates
 // for those hostnames only. Pending domains are not passed in.
 func RenderCaddyfile(upstreamHost string, live []store.Deployment, domains ...[]store.ApplicationDomain) []byte {
@@ -112,9 +144,10 @@ func RenderCaddyfile(upstreamHost string, live []store.Deployment, domains ...[]
 		extra = domains[0]
 	}
 	var b bytes.Buffer
-	// auto_https off: ACME is per named site below, never for
-	// :80/:443 catch-alls or *.localhost.
-	b.WriteString("{\n\tadmin 0.0.0.0:2019\n\tauto_https off\n}\n\n")
+	// Only the automatic HTTP->HTTPS redirects are disabled. `off` would
+	// also stop certificate management, so the `issuer acme` sites below
+	// would never get a certificate.
+	b.WriteString("{\n\tadmin 0.0.0.0:2019\n\tauto_https disable_redirects\n}\n\n")
 	b.WriteString(":80 {\n")
 	writeAppRoutes(&b, upstreamHost, live)
 	b.WriteString("\trespond \"Forge proxy: no live deployment at this path\" 404\n")
@@ -202,13 +235,13 @@ func writeCustomDomainSites(b *bytes.Buffer, upstreamHost string, live []store.D
 		// a cert for any Host header pointed at this process.
 		b.WriteString("\nhttp://")
 		b.WriteString(host)
-		b.WriteString(" {\n\treverse_proxy ")
-		b.WriteString(upstream)
-		b.WriteString("\n}\n\nhttps://")
+		b.WriteString(" {\n")
+		writeAppProxy(b, "\t", upstream)
+		b.WriteString("}\n\nhttps://")
 		b.WriteString(host)
-		b.WriteString(" {\n\ttls {\n\t\tissuer acme\n\t}\n\treverse_proxy ")
-		b.WriteString(upstream)
-		b.WriteString("\n}\n")
+		b.WriteString(" {\n\ttls {\n\t\tissuer acme\n\t}\n")
+		writeAppProxy(b, "\t", upstream)
+		b.WriteString("}\n")
 	}
 }
 
@@ -254,9 +287,9 @@ func writeAppRoutes(b *bytes.Buffer, upstreamHost string, live []store.Deploymen
 			b.WriteString(`\.localhost(?::\d+)?$`)
 			b.WriteString("\n\thandle @host_")
 			b.WriteString(tag)
-			b.WriteString(" {\n\t\treverse_proxy ")
-			b.WriteString(upstream)
-			b.WriteString("\n\t}\n")
+			b.WriteString(" {\n")
+			writeAppProxy(b, "\t\t", upstream)
+			b.WriteString("\t}\n")
 		}
 		// /d/{id} without a slash would make relative ./assets resolve
 		// to /d/assets (wrong). Force the trailing slash.
@@ -267,9 +300,9 @@ func writeAppRoutes(b *bytes.Buffer, upstreamHost string, live []store.Deploymen
 		b.WriteString("/ 308\n")
 		b.WriteString("\thandle_path /d/")
 		b.WriteString(id)
-		b.WriteString("/* {\n\t\treverse_proxy ")
-		b.WriteString(upstream)
-		b.WriteString("\n\t}\n")
+		b.WriteString("/* {\n")
+		writeAppProxy(b, "\t\t", upstream)
+		b.WriteString("\t}\n")
 		// Vite/CRA default builds request /index-HASH.js from the
 		// origin root, not /d/{id}/assets/.... The HTML came from
 		// /d/{id}/, so the browser sends that path as Referer. Route
@@ -285,10 +318,20 @@ func writeAppRoutes(b *bytes.Buffer, upstreamHost string, live []store.Deploymen
 		b.WriteString("(?:/|$)\n\t\tnot path /d/*\n\t}\n")
 		b.WriteString("\thandle @ref_")
 		b.WriteString(tag)
-		b.WriteString(" {\n\t\treverse_proxy ")
-		b.WriteString(upstream)
-		b.WriteString("\n\t}\n")
+		b.WriteString(" {\n")
+		writeAppProxy(b, "\t\t", upstream)
+		b.WriteString("\t}\n")
 	}
+}
+
+// writeAppProxy forwards to a deployed app. Apps are untrusted, and cookies
+// ignore ports, so the browser attaches the dashboard's session to requests
+// for an app on the same host. Only that cookie is removed; the app's own
+// cookies pass through. The control-plane site must not use this.
+func writeAppProxy(b *bytes.Buffer, indent, upstream string) {
+	b.WriteString(indent + "reverse_proxy " + upstream + " {\n")
+	b.WriteString(indent + "\theader_up Cookie `(^|;\\s*)" + store.SessionCookieName + "=[^;]*` $1\n")
+	b.WriteString(indent + "}\n")
 }
 
 // deploymentUpstreamHost prefers the node's advertise_host when the

@@ -240,6 +240,9 @@ func (p *Postgres) heartbeatNode(ctx context.Context, id, host, status string) (
 
 // MarkStaleNodes flips ready nodes whose heartbeat is older than stale
 // to dead. Postgres stays intact — this is not a restore or drop.
+//
+// A node that never sent a heartbeat counts from created_at. Skipping
+// it left a worker that died before its first beat "ready" forever.
 func (p *Postgres) MarkStaleNodes(ctx context.Context, stale time.Duration) (int, error) {
 	if stale <= 0 {
 		stale = NodeStaleAfter
@@ -247,8 +250,7 @@ func (p *Postgres) MarkStaleNodes(ctx context.Context, stale time.Duration) (int
 	res, err := p.db.ExecContext(ctx, `
 		UPDATE nodes SET status = $1, updated_at = now()
 		WHERE status = $2
-		  AND last_seen_at IS NOT NULL
-		  AND last_seen_at < now() - $3::interval
+		  AND COALESCE(last_seen_at, created_at) < now() - $3::interval
 	`, NodeDead, NodeReady, fmt.Sprintf("%d seconds", int(stale.Seconds())))
 	if err != nil {
 		return 0, fmt.Errorf("mark stale nodes: %w", err)

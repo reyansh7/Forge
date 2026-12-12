@@ -3,6 +3,7 @@ package runtime
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -61,7 +63,9 @@ type Runner interface {
 }
 
 // Running reports whether a named container is currently up.
-// Missing containers are not an error: they are simply not running.
+// Missing containers are not an error: they are simply not running. Any
+// other failure is returned, because an unreachable daemon says nothing about
+// the container and callers mark a deployment stopped on false.
 //
 // The dashboard polls application health on this, not HTTP GET to the
 // published port. Inspect does not generate access-log lines in the app.
@@ -69,10 +73,21 @@ func (HostDocker) Running(ctx context.Context, containerName string) (bool, erro
 	if err := validateContainerName(containerName); err != nil {
 		return false, err
 	}
-	cmd := exec.CommandContext(ctx, "docker", "inspect", "-f", "{{.State.Running}}", "--", containerName)
-	out, err := cmd.CombinedOutput()
+	// --type container: an image with the same name must not answer.
+	cmd := exec.CommandContext(ctx, "docker", "inspect", "--type", "container", "-f", "{{.State.Running}}", "--", containerName)
+	out, err := cmd.Output()
 	if err != nil {
-		return false, nil
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			return false, fmt.Errorf("docker inspect: %w", err)
+		}
+		msg := strings.TrimSpace(string(exit.Stderr))
+		// Wording differs between Docker versions.
+		lower := strings.ToLower(msg)
+		if strings.Contains(lower, "no such container") || strings.Contains(lower, "no such object") {
+			return false, nil
+		}
+		return false, fmt.Errorf("docker inspect: %w: %s", err, msg)
 	}
 	return strings.TrimSpace(string(out)) == "true", nil
 }
@@ -135,7 +150,27 @@ func (HostDocker) Build(ctx context.Context, dir, image, kind string, env []EnvP
 	if err != nil {
 		return log, fmt.Errorf("docker build: %s", truncate(log, 400))
 	}
+	// A Dockerfile can force --platform=linux/amd64 and still exit 0
+	// when emulation is installed. The resulting image will not run
+	// on an Ampere host. Refuse it before the container is started.
+	arch, aerr := imageArch(ctx, image)
+	if aerr != nil {
+		return log, aerr
+	}
+	if arch != runtime.GOARCH {
+		return log, fmt.Errorf("image is linux/%s but this worker is linux/%s. Use a base image that publishes linux/%s and remove any --platform pin for a different architecture", arch, runtime.GOARCH, runtime.GOARCH)
+	}
 	return log, nil
+}
+
+func imageArch(ctx context.Context, image string) (string, error) {
+	cmd := exec.CommandContext(ctx, "docker", "image", "inspect", "-f", "{{.Architecture}}", image)
+	out, err := cmd.CombinedOutput()
+	arch := strings.TrimSpace(string(out))
+	if err != nil || arch == "" {
+		return "", fmt.Errorf("docker image inspect architecture: %s", truncate(string(out), 200))
+	}
+	return arch, nil
 }
 
 // ImageBytes is the image's reported Size after a successful build.
@@ -367,6 +402,11 @@ func dockerRunArgs(image, containerName, publish string, env []EnvPair, containe
 		"--name", containerName,
 	}
 	args = append(args, flags...)
+	labels, err := labelFlags(limits.Identity)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, labels...)
 	args = append(args,
 		"--security-opt", "no-new-privileges",
 		"--cap-drop", "ALL",
@@ -602,10 +642,21 @@ func writeExtraFiles(dir string, files map[string]string) error {
 }
 
 func writeIfAbsent(path, body string) error {
-	if _, err := os.Stat(path); err == nil {
+	// O_EXCL makes "absent" mean no directory entry at all. Stat follows
+	// links, so a dangling one looked absent and the write created its
+	// target.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
 		return nil
 	}
-	return os.WriteFile(path, []byte(body), 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(body)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }
 
 func validateImageName(name string) error {

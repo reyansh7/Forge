@@ -75,6 +75,10 @@ type Server struct {
 	// Discoverer overrides GitHub repository discovery. Tests set it.
 	// Production leaves it nil and uses the connected GitHub account.
 	Discoverer func(ctx context.Context, project store.Project) ([]detect.Service, error)
+	// Usage is unused by /health. Read-only container CPU/memory samples (7.17).
+	Usage UsageStore
+	// Sizing feeds the read-only right-sizing suggestion (7.18).
+	Sizing SizingStore
 	// Volumes is unused by /health. Persistent named volumes (Phase 7.5).
 	Volumes VolumeStore
 	// Domains is unused by /health. Custom hostnames + ACME (Phase 7.6).
@@ -108,9 +112,22 @@ type Server struct {
 	ProxyPublicBase string
 	// Limits is Phase 5 operator quotas. Zero fields use defaults.
 	Limits Limits
-	// SecureCookies is set when the API serves TLS so forge_session
-	// is not sent on plaintext HTTP.
+	// SecureCookies is set when the API itself calls ListenAndServeTLS.
+	// Operator status reports this. It is not "the public site is HTTPS".
 	SecureCookies bool
+	// AllowSignup permits password registration after the first owner
+	// exists. The default is false: a public dashboard must not let a
+	// stranger create another operator. GitHub enrollment stays on the
+	// numeric allowlist, which this flag does not widen.
+	AllowSignup bool
+	// SetupToken is the operator's one-time secret for creating the
+	// first owner. It is never written to logs or JSON responses.
+	SetupToken string
+	// PublicBind is true when FORGE_ALLOW_PUBLIC_BIND=1. Together with
+	// a non-loopback PublicBase, it means first-owner creation needs
+	// SetupToken. The dashboard proxy is loopback, so RemoteAddr is
+	// not proof of who clicked the form.
+	PublicBind bool
 	// Schemas lists applied migration filenames for GET /operator/status.
 	Schemas SchemaLister
 
@@ -190,6 +207,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /metrics", s.getMetrics)
 	mux.HandleFunc("GET /operator/status", s.operatorStatus)
 	mux.HandleFunc("GET /applications/{id}/health", s.getApplicationHealth)
+	mux.HandleFunc("GET /applications/{id}/usage", s.getApplicationUsage)
+	mux.HandleFunc("GET /applications/{id}/recommendation", s.getApplicationRecommendation)
 	mux.HandleFunc("POST /applications/{id}/stop", s.stopApplication)
 	mux.HandleFunc("POST /applications/{id}/restart", s.restartApplication)
 	mux.HandleFunc("GET /applications/{id}/env", s.listEnv)
@@ -225,7 +244,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /applications/{id}/github", s.putApplicationGitHub)
 	mux.HandleFunc("DELETE /applications/{id}/github", s.deleteApplicationGitHub)
 	mux.HandleFunc("POST /webhooks/github/{id}", s.githubWebhook)
-	return stripDashboardPrefix(s.withObserve(s.withAuth(mux)))
+	return stripDashboardPrefix(s.withObserve(s.withOriginCheck(s.withAuth(mux))))
 }
 
 // stripDashboardPrefix rewrites /forge-api/... to /... before auth and

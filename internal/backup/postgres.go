@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,7 +37,7 @@ func Dump(ctx context.Context, databaseURL, dest string) error {
 		return runWrite(cmd, dest)
 	}
 	cmd := exec.CommandContext(ctx, "docker", "compose", "exec", "-T", "postgres",
-		"pg_dump", "-U", "forge", "--no-owner", "--no-acl", "forge")
+		"pg_dump", "-U", "forge", "--no-owner", "--no-acl", postgresDBName(databaseURL))
 	return runWrite(cmd, dest)
 }
 
@@ -57,7 +58,7 @@ func Restore(ctx context.Context, databaseURL, src string) error {
 		return run(cmd)
 	}
 	cmd := exec.CommandContext(ctx, "docker", "compose", "exec", "-T", "postgres",
-		"psql", "-U", "forge", "-d", "forge", "-v", "ON_ERROR_STOP=1")
+		"psql", "-U", "forge", "-d", postgresDBName(databaseURL), "-v", "ON_ERROR_STOP=1")
 	cmd.Stdin = f
 	return run(cmd)
 }
@@ -81,6 +82,18 @@ func runWrite(cmd *exec.Cmd, dest string) error {
 		return fmt.Errorf("dump produced an empty backup")
 	}
 	return nil
+}
+
+func postgresDBName(databaseURL string) string {
+	u, err := url.Parse(strings.TrimSpace(databaseURL))
+	if err != nil {
+		return "forge"
+	}
+	name := strings.Trim(strings.TrimPrefix(u.Path, "/"), " ")
+	if name == "" || strings.ContainsAny(name, "/ \t") {
+		return "forge"
+	}
+	return name
 }
 
 func run(cmd *exec.Cmd) error {

@@ -89,8 +89,13 @@ type Deployment struct {
 	// RecoveryCount is how many times the sweeper has re-queued this
 	// same row. It is not a user-facing retry button.
 	RecoveryCount int
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// MemoryMB, CPUMillis and PidsLimit are the RESOLVED limits the container
+	// started with (defaults filled in), written once when it starts. Zero means
+	// unknown: a row from before migration 0027, or not started yet. They are
+	// not scanned by the read queries; right-sizing reads them by its own query.
+	MemoryMB, CPUMillis, PidsLimit int
+	CreatedAt                      time.Time
+	UpdatedAt                      time.Time
 }
 
 const (
@@ -214,8 +219,8 @@ func (p *Postgres) CreateRollbackDeployment(ctx context.Context, sourceID string
 		return Deployment{}, err
 	}
 	d, err := scanInsertedDeployment(p.db.QueryRowContext(ctx, `
-		INSERT INTO deployments (project_id, application_id, status, rollback_of, runtime_kind, image_name, environment, commit_sha, commit_message, commit_author)
-		SELECT project_id, application_id, $2, id, runtime_kind, image_name, environment, commit_sha, commit_message, commit_author
+		INSERT INTO deployments (project_id, application_id, status, rollback_of, runtime_kind, image_name, environment, commit_sha, commit_message, commit_author, listen_port, port_source, runtime_type)
+		SELECT project_id, application_id, $2, id, runtime_kind, image_name, environment, commit_sha, commit_message, commit_author, listen_port, port_source, runtime_type
 		FROM deployments
 		WHERE id = $1::uuid
 		  AND image_name <> ''
@@ -448,6 +453,10 @@ func execUpdateDeployment(ctx context.Context, db dbExec, d Deployment, ownedJob
 			runtime_type = COALESCE(NULLIF($13, ''), runtime_type),
 			port_source = COALESCE(NULLIF($14, ''), port_source),
 			node_id = COALESCE(NULLIF($15, '')::uuid, node_id),
+			-- NULLIF(0) so a status-only write (zeros) never erases the snapshot.
+			memory_mb = COALESCE(NULLIF($18, 0), memory_mb),
+			cpu_millis = COALESCE(NULLIF($19, 0), cpu_millis),
+			pids_limit = COALESCE(NULLIF($20, 0), pids_limit),
 			updated_at = now()
 		WHERE id = $1::uuid
 		  AND ($16 = '' OR (
@@ -456,7 +465,7 @@ func execUpdateDeployment(ctx context.Context, db dbExec, d Deployment, ownedJob
 		        AND lease_until IS NOT NULL
 		        AND lease_until > now()
 		      ))
-	`, id, d.Status, d.FailedStage, d.ErrorMessage, d.RuntimeKind, d.HostPort, d.ContainerID, d.PublicURL, d.ImageName, d.BuildLog, d.ContainerName, d.ListenPort, d.RuntimeType, d.PortSource, d.NodeID, ownedJobID, nodeID)
+	`, id, d.Status, d.FailedStage, d.ErrorMessage, d.RuntimeKind, d.HostPort, d.ContainerID, d.PublicURL, d.ImageName, d.BuildLog, d.ContainerName, d.ListenPort, d.RuntimeType, d.PortSource, d.NodeID, ownedJobID, nodeID, d.MemoryMB, d.CPUMillis, d.PidsLimit)
 	if err != nil {
 		return fmt.Errorf("update deployment: %w", err)
 	}

@@ -285,6 +285,11 @@ func (h Handler) startContainer(ctx context.Context, d store.Deployment, app sto
 		return runtime.Instance{}, store.SagaView{}, err
 	}
 	limits := runtime.Resources{MemoryMB: app.MemoryMB, CPUMillis: app.CPUMillis, Pids: app.PidsLimit}
+	// The usage sampler (7.17) finds this container by its Forge labels.
+	// Without a node id (unit tests) there is nothing to label.
+	if h.NodeID != "" {
+		limits.Identity = runtime.Identity{DeploymentID: d.ID, NodeID: h.NodeID}
+	}
 	if err := limits.Validate(); err != nil {
 		return runtime.Instance{}, view, err
 	}

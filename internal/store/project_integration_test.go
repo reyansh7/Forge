@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/reyansh7/Forge/internal/testdb"
 )
 
 // postgresForTest talks to Docker Postgres when it is up.
@@ -27,6 +29,10 @@ func postgresForTest(t *testing.T) *Postgres {
 	}
 	if databaseURL == "" {
 		t.Skip("FORGE_DATABASE_URL is not set and ../../.env was not found")
+	}
+	// Checked before connecting: Migrate below changes the schema.
+	if err := testdb.Require(databaseURL); err != nil {
+		t.Skip("refusing to run: ", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
