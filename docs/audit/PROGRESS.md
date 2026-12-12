@@ -9,8 +9,8 @@ Updated: 2026-12-13. Branches `fix/health-baseline` (from `main` at `fdde528`) a
   table, PID ceiling and `client-go` accepted; try a per-pod AppArmor profile for BuildKit. No `START M1` yet.
 - Same day on this branch: Go 1.26.12 (`govulncheck` 0 findings), Caddy certificate fix, Oracle installer
   fixes and memory budget. Nothing applied to any tenancy.
-- Waiting on the owner: review and merge; domain and Oracle account; whether the step-by-step apply section
-  may be written into `docs/ORACLE_DEPLOYMENT.md` (a Forge hook denied the command that carried it).
+- Apply steps are in `docs/ORACLE_DEPLOYMENT.md` (owner approved after a Forge hook denied the first attempt).
+- Waiting on the owner: review and merge; domain and Oracle account.
 - Open: `http://console.<zone>` serves the dashboard without redirecting to HTTPS; shown app URLs ignore the
   apps zone; installer installs Ubuntu's Node 18.
 
