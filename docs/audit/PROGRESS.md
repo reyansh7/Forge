@@ -1,6 +1,6 @@
 # Progress (resume here)
 
-Updated: 2026-12-12. Branches `fix/health-baseline` (from `main` at `fdde528`) and `feat/7.17-usage-telemetry`. Nothing pushed.
+Updated: 2026-12-13. Branches `fix/health-baseline` (from `main` at `fdde528`) and `feat/7.17-usage-telemetry`. Nothing pushed.
 
 ## Phase 8 M0 (2026-12-12, newest)
 - Branch `phase8/m0-k3s-adr` from `feat/completion` (`87055d7`); plan and ADR commit `e22b0a3`. Nothing pushed.

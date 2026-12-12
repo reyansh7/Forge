@@ -30,13 +30,26 @@ So the first milestone is not "make git push work". It is: a push to GitHub buil
 | Backups | Forge's `cmd/backup` as a nightly CronJob, uploaded to OCI Object Storage | Always Free includes 20 GB of object storage. |
 | Cluster access | `kubectl` over an SSH tunnel; only ports 80 and 443 open to the internet, SSH only from your IP | The Kubernetes API (6443), Postgres, Redis and the registry are never public. |
 
-Rough memory plan for 12 GB: about 4 GB for k3s, Traefik, cert-manager, Postgres, Redis, the registry and Forge itself, about 3 GB for one build at a time, and the rest for tenant apps. Measure with `kubectl top` once it runs and adjust.
+Memory budget for 12 GB in k3s mode. These are estimates, none measured:
+
+| Part | Budget |
+|------|--------|
+| Ubuntu, k3s server, containerd, CoreDNS, local-path | 1.8 GB |
+| Traefik and cert-manager | 0.4 GB |
+| PostgreSQL, Redis and the registry | 1.0 GB |
+| Forge API, worker and dashboard | 1.5 GB |
+| One BuildKit build (hard pod limit) | 3.0 GB |
+| Tenant apps | 4.3 GB |
+
+That is about 17 apps at the 256 MB default. Measure with `kubectl top` once it
+runs and adjust. The budget for the Docker mode on the same VM is in
+`docs/ORACLE_DEPLOYMENT.md`.
 
 ## Free-tier facts this plan rests on
 
 Checked on the providers' own pages. Free tiers change, so check again before you sign up.
 
-- Oracle Ampere A1 was halved on June 15, 2026. It is now 2 OCPU and 12 GB in total (1,500 OCPU hours and 9,000 GB hours a month), down from 4 OCPU and 24 GB.
+- Oracle Ampere A1 was halved on June 15, 2026. It is now 2 OCPU and 12 GB in total (1,500 OCPU hours and 9,000 GB hours a month), down from 4 OCPU and 24 GB. (Re-checked 2026-12-13: Oracle's page confirms the current figures; it gives no date for the change.)
 - Oracle block storage: 200 GB total for boot and block volumes, home region only, five backups.
 - Oracle network: 10 TB a month outbound, one flexible load balancer and one network load balancer (not needed here).
 - Oracle idle rule: Oracle may reclaim an Always Free VM if, over 7 days, its 95th-percentile CPU, network and memory use are all under 20%.
