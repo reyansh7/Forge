@@ -412,10 +412,12 @@ The previous container is kept until every required service is live (migration 0
   `go test ./... -count=1 -v` gave 500 passed, 0 failed, 10 skipped (nine
   Windows-symlink tests that pass in Linux, one opt-in acceptance test). The
   backup restore round trip ran too (see `docs/audit/HEALTH_REPORT.md`).
-- [ ] Run race checks with a compatible 64-bit C compiler: installed GCC cannot
-  compile 64-bit code. A `golang:1.22` container run of `go test -race ./...`
-  passed at commit 5c9558b, but its Postgres and Redis tests skip there, and it
-  has not been run on a later commit. Still open until run with the services.
+- [x] Run race checks with a compatible 64-bit C compiler: installed GCC cannot
+  compile 64-bit code, so the race detector runs in a `golang:1.25` container
+  (`go test -race -p 2 -count=1`, package groups one at a time, with Postgres
+  `forge_test` and Redis reachable). Passed with no data race on the 7.17 branch
+  head; an earlier run on `golang:1.22` at 5c9558b skipped the Postgres tests.
+  See `docs/audit/HEALTH_REPORT.md` and `docs/audit/CHECKPOINT_7.17.md`.
 - [ ] Verify actual process crashes and a real GitHub push end to end. Docker
   Desktop and a public webhook test environment were unavailable.
 
@@ -462,6 +464,12 @@ Verified by `go test ./internal/detect/ ./internal/githubapi/ ./internal/deploy/
 Authorized in chat as the first of the remaining Phase 7 increments. The doctor reads `.env.example`, `.env.sample`, or `.env.template` for key names and drops the value side before any finding is built. A symlink is not opened. A file over 64 KiB is skipped. The repository plan, which has not loaded stored environment, reports `env_declared` with confidence `hypothesis`. A deploy that has loaded stored keys reports `env_missing` only for names that are absent, and does not mention names that are already set. `PORT` and `FORGE_*` are `env_reserved`. None of these findings block the deploy, overwrite a stored value, or edit application source. The only automatic source write remains the existing Go package repair. Findings are attached to each planned service and shown on the project page. The worker appends the same codes and key names to the build log, and to a detect failure, after the Docker output so the log tail keeps them. The GitHub plan snapshot downloads the example file into its temporary directory so the plan can name keys. That directory is deleted with the snapshot. An oversized example file does not fail the rest of the plan.
 
 Verified by `go test ./internal/detect/ ./internal/githubapi/ ./internal/deploy/ -count=1` and `go vet` on those packages. No live deploy was run.
+
+### Increment 7.17 — container usage telemetry (IMPLEMENTED, checkpoint pending)
+
+Authorized in chat as the first of increments 7.17–7.24 (Autopilot and Trust Layer). Plan: `docs/audit/PLAN_7.17.md`. The worker samples CPU, memory and process count of the live containers it started, every 30 seconds, with `docker stats`; containers are identified by Forge-set Docker labels that are cross-checked against the deployment row, never trusted alone. Samples are kept for 7 days. An owner-only read route and a read-only dashboard panel show them. 7.17 only measures: it changes no limit and recommends nothing (7.18). Adds one migration (0026) and a `--label` set on `docker run`, so containers started before this change have no labels and are not sampled until their application redeploys.
+
+Unit, Postgres integration and race tests pass, and a real labelled container was sampled end to end with a throwaway test. A full deploy through the real API, worker and Caddy, and the dashboard card in a browser, were run and recorded in `docs/audit/OVERNIGHT_REPORT.md`. Waiting for the owner's checkpoint review; 7.18 is not started.
 
 ### Remaining capabilities (do not implement the list at once)
 

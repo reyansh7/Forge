@@ -765,6 +765,37 @@ export function getApplicationLogs(
   ).then((r) => parse<AppLogs>(r));
 }
 
+export type UsageSummary = {
+  samples: number;
+  cpu_millis: { avg: number; p95: number; max: number };
+  mem_used_bytes: { avg: number; p95: number; max: number };
+  pids_max: number;
+};
+
+export type UsagePoint = {
+  t: string;
+  cpu_millis: number;
+  mem_used_bytes: number;
+  mem_limit_bytes: number;
+  pids: number;
+};
+
+export type UsageSeries = {
+  deployment_id: string;
+  points: UsagePoint[];
+  summary: UsageSummary;
+};
+
+/** Container CPU/memory samples for one application (increment 7.17). */
+export function getApplicationUsage(
+  applicationId: string,
+  window: "1h" | "24h" | "7d",
+): Promise<{ window: string; series: UsageSeries[] }> {
+  return apiFetch(`/forge-api/applications/${applicationId}/usage?window=${window}`).then((r) =>
+    parse<{ window: string; series: UsageSeries[] }>(r),
+  );
+}
+
 export function getApplicationHealth(
   applicationId: string,
   environment: DeployEnvironment = "production",

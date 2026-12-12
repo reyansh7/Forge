@@ -402,6 +402,11 @@ func dockerRunArgs(image, containerName, publish string, env []EnvPair, containe
 		"--name", containerName,
 	}
 	args = append(args, flags...)
+	labels, err := labelFlags(limits.Identity)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, labels...)
 	args = append(args,
 		"--security-opt", "no-new-privileges",
 		"--cap-drop", "ALL",

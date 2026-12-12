@@ -111,6 +111,7 @@ func run(log *slog.Logger) error {
 		Redis:                rdb,
 		Projects:             pg,
 		Apps:                 pg,
+		Usage:                pg,
 		Deployments:          pg,
 		Jobs:                 jobs,
 		Nodes:                pg,

@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Config is process configuration for the Forge API and worker.
@@ -43,6 +44,14 @@ type Config struct {
 	// same inputs can skip docker build. Default on. FORGE_BUILD_CACHE=off
 	// forces a build. The index is not a shared package cache.
 	BuildCache bool
+
+	// UsageSampleEvery is how often the worker samples container CPU and
+	// memory (increment 7.17). Zero means off (FORGE_USAGE_SAMPLE_EVERY=off).
+	// Default 30s, minimum 10s. UsageRetention is how long samples are kept;
+	// default 168h (7 days), between 1h and 2160h (90 days). Go durations
+	// have no day unit, so the value is written in hours.
+	UsageSampleEvery time.Duration
+	UsageRetention   time.Duration
 
 	// CaddyAdminURL is the loopback Caddy admin API (POST /load).
 	// The worker updates routes here; it does not exec inside Caddy.
@@ -143,6 +152,36 @@ func buildCacheEnabled(v string) bool {
 	}
 }
 
+// parseUsageEvery reads FORGE_USAGE_SAMPLE_EVERY. A bad value is an
+// error, not a silent default: an operator who typed "5s" should learn
+// that the floor is 10s.
+func parseUsageEvery(v string) (time.Duration, error) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	switch v {
+	case "":
+		return 30 * time.Second, nil
+	case "off":
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 10*time.Second {
+		return 0, fmt.Errorf("FORGE_USAGE_SAMPLE_EVERY must be \"off\" or a duration of at least 10s")
+	}
+	return d, nil
+}
+
+func parseUsageRetention(v string) (time.Duration, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 7 * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < time.Hour || d > 90*24*time.Hour {
+		return 0, fmt.Errorf("FORGE_USAGE_RETENTION must be a duration between 1h and 2160h")
+	}
+	return d, nil
+}
+
 func Load() (Config, error) {
 	if err := loadDotEnv(".env"); err != nil {
 		return Config{}, err
@@ -199,7 +238,17 @@ func common() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	usageEvery, err := parseUsageEvery(getenv("FORGE_USAGE_SAMPLE_EVERY", ""))
+	if err != nil {
+		return Config{}, err
+	}
+	usageKeep, err := parseUsageRetention(getenv("FORGE_USAGE_RETENTION", ""))
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
+		UsageSampleEvery:     usageEvery,
+		UsageRetention:       usageKeep,
 		DatabaseURL:          os.Getenv("FORGE_DATABASE_URL"),
 		RedisURL:             os.Getenv("FORGE_REDIS_URL"),
 		WorkspaceDir:         getenv("FORGE_WORKSPACE_DIR", ""),

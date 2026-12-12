@@ -1,6 +1,6 @@
 # Progress (resume here)
 
-Updated: 2026-12-12. Branch `fix/health-baseline` (from `main` at `fdde528`), head `56b09ab`. Nothing pushed.
+Updated: 2026-12-12. Branches `fix/health-baseline` (from `main` at `fdde528`) and `feat/7.17-usage-telemetry`. Nothing pushed.
 
 ## Done
 - Setup: `.claude/` (agents, commands, skills, hooks, settings). Untracked.
@@ -11,19 +11,19 @@ Updated: 2026-12-12. Branch `fix/health-baseline` (from `main` at `fdde528`), he
   Plus a docs commit ticking the integration-test roadmap item.
 - Test run on the head: 500 passed, 0 failed, 10 skipped (9 Windows symlink, 1 opt-in acceptance).
 
-## Decisions taken (2026-12-12)
-1. Env value limit stays 3038 bytes, no migration. Error text and `docs/ARCHITECTURE.md` state it (commit d3a7c47).
-2. `npm audit fix` run in `web/` only: `package-lock.json` changed, `package.json` did not. 2 advisories remain
-   (`next`'s bundled `postcss`; needs `--force`). Lockfile diff NOT committed: owner reviews first.
-3. Go toolchain: not upgraded. Write-up is the last section of `HEALTH_REPORT.md`. Waiting for go-ahead.
-4. Race, `golang:1.22` container, `-p 2`, five groups: all pass. Nothing to fix.
-5. `web/tsconfig.tsbuildinfo` restored. Audit and ADR docs committed separately. `CLAUDE.md`, `.claude/` untracked.
+## State (2026-12-12, after the overnight run)
+- `fix/health-baseline`: lockfile fix, Go 1.25 bump (`fb69502`), docs. Nothing pushed.
+- `feat/7.17-usage-telemetry`: increment 7.17 built, verified on the real stack, two follow-up fixes
+  (`7acae32`, `05625cd`). Reports: `docs/audit/CHECKPOINT_7.17.md`, `docs/audit/OVERNIGHT_REPORT.md`. 7.18 NOT started.
+- Go 1.25 applied; `govulncheck` 14 reachable, all stdlib, need a local Go 1.26.12 install (not done).
+- `next`/`postcss` 2 advisories accepted pending upstream.
+- `deploy/oci/install-forge.sh` not edited (apt `golang-go` likely too old; builds for linux/arm64).
+- Compose postgres, redis and caddy are stopped. Docker Desktop is running.
 
 ## Waiting on the owner
-1. Review `git diff web/package-lock.json`, then say commit or not.
-2. Go 1.25 go-ahead (write-up in the health report).
-3. Approve the increment 7.17 plan (`docs/audit/PLAN_7.17.md`). No increment started.
-4. Docker Desktop, Compose postgres and redis were started by me this session and are still running.
+1. Decisions in `OVERNIGHT_REPORT.md` section 9 (merge order, prune design, 7.18 go-ahead).
+2. Accept or change ADR 0003.
+3. Go 1.26.12 local install; Oracle installer review, when you choose.
 
 ## Owner rules
 - Phase 7 increments 7.17 to 7.24, one at a time, checkpoint after each.

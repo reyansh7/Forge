@@ -49,6 +49,15 @@ binaries while new outbox intent remains pending. Application of 0025 and its
 PostgreSQL integration tests are not yet verified locally because PostgreSQL is
 unavailable; offline tests and Go build/static checks passed.
 
+`0026_container_usage.sql` adds `container_usage_samples` (increment 7.17). Restart the API and the
+worker; the worker needs the new binary to write samples and to label new containers. The table is additive
+and nothing is backfilled. **Containers that were already running have no Forge labels, so they are not
+sampled until their application is redeployed.** New env on the worker: `FORGE_USAGE_SAMPLE_EVERY` (default
+`30s`, minimum `10s`, `off` disables sampling) and `FORGE_USAGE_RETENTION` (default `168h`, between `1h` and
+`2160h`). Samples are deleted with their deployment and pruned hourly past the retention window. There is no
+automatic down-migration; an older binary ignores the table. This migration and its Postgres tests ran
+against `forge_test` (see `docs/audit/CHECKPOINT_7.17.md`).
+
 Public webhook address, set before saving a repository binding:
 
 ```text
