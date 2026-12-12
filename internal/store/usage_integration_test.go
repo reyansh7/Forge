@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 )
@@ -218,5 +219,43 @@ func TestPruneUsageClearsABacklogLargerThanOneBatch(t *testing.T) {
 	got, _ := pg.ListUsage(ctx, f.owner.ID, f.appID, now.Add(-9*24*time.Hour))
 	if len(got) != 1 || !got[0].SampledAt.Equal(now) {
 		t.Fatalf("after prune: %d rows left, want only the recent one: %+v", len(got), got)
+	}
+}
+
+// The limits a container STARTED with are recorded on its deployment row,
+// because the application's settings can change later and the container keeps
+// the budget it started with. Right-sizing must never mix samples taken under
+// different limits, so every sample needs a trustworthy limit to join on.
+func TestDeploymentRecordsTheLimitsItStartedWith(t *testing.T) {
+	pg := postgresForTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	f := newUsageFixture(t, pg)
+
+	d := f.deployment
+	d.Status = StatusDeploying
+	d.MemoryMB, d.CPUMillis, d.PidsLimit = 512, 750, 128
+	if err := pg.UpdateDeployment(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	read := func() (mem, cpu, pids int) {
+		var m, c, p sql.NullInt64
+		if err := pg.db.QueryRowContext(ctx, `SELECT memory_mb, cpu_millis, pids_limit FROM deployments WHERE id = $1::uuid`, d.ID).Scan(&m, &c, &p); err != nil {
+			t.Fatal(err)
+		}
+		return int(m.Int64), int(c.Int64), int(p.Int64)
+	}
+	if m, c, p := read(); m != 512 || c != 750 || p != 128 {
+		t.Fatalf("snapshot = %d/%d/%d, want 512/750/128", m, c, p)
+	}
+
+	// A later status-only write carries zeros and must not erase the snapshot.
+	later := f.deployment
+	later.Status = StatusLive
+	if err := pg.UpdateDeployment(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	if m, c, p := read(); m != 512 || c != 750 || p != 128 {
+		t.Fatalf("status-only write changed the snapshot to %d/%d/%d", m, c, p)
 	}
 }
