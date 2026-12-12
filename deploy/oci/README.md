@@ -22,4 +22,4 @@ Limits below are from Oracle's Always Free Resources page, checked 2026-12-13. R
 - Outbound data: 10 TB per month
 - Idle Always Free instances can be reclaimed
 
-Default shape is 2 OCPUs, 12 GB, and a 50 GB boot volume, leaving 150 GB of the block pool for a data volume later. A boot volume can grow but not shrink. The memory budget is in `docs/ORACLE_DEPLOYMENT.md`.
+Default shape is 2 OCPUs, 12 GB, and a 50 GB boot volume, leaving 150 GB of the block pool for a data volume later. A boot volume can grow but not shrink. Apply steps and the memory budget are in `docs/ORACLE_DEPLOYMENT.md`.

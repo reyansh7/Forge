@@ -23,11 +23,7 @@ Public ingress is TCP 80 and 443, plus SSH from your IP only. PostgreSQL, Redis,
 
 ## Create the VM yourself
 
-From `deploy/oci/`, after `terraform init` and a review of `terraform plan`:
-
-```text
-terraform apply -var confirm_apply=create-always-free-vm -var compartment_ocid=... -var availability_domain=... -var image_ocid=... -var ssh_public_key=... -var ssh_cidr=YOUR.IP.IP.IP/32
-```
+The commands and their checks are in [Apply, step by step](#apply-step-by-step).
 
 Use an aarch64 Ubuntu LTS image OCID from that home region. An AMD64 image will not boot on A1. Do not commit `terraform.tfvars` or `*.pem`.
 
@@ -51,7 +47,7 @@ The production layout is the existing processes, supervised by systemd, not thre
 1. Install PostgreSQL and Redis from Ubuntu packages, bound to `127.0.0.1` only.
 2. Build `cmd/api` and `cmd/worker` on the VM (`GOARCH=arm64`) or copy those two binaries built for `linux/arm64`.
 3. Build the Next.js dashboard with `npm ci` and `npm run build`, then `npm run start` bound to `127.0.0.1:3000`.
-4. Run Caddy from `deploy/caddy` with ports 80 and 443 public and admin on `127.0.0.1:2019` only.
+4. Run Caddy from `deploy/oci/Caddyfile` with ports 80 and 443 public and admin on `127.0.0.1:2019` only.
 5. Put secrets in `/etc/forge/forge.env`, mode `0600`, owned by the service user. Required names include `FORGE_DATABASE_URL`, `FORGE_REDIS_URL`, `FORGE_DATA_KEY_FILE`, `FORGE_PUBLIC_BASE=https://console.your-zone`, `FORGE_WEBHOOK_BASE=https://console.your-zone/forge-api`, `FORGE_APPS_DOMAIN`, `FORGE_CONTROL_HOST=console.your-zone`, `FORGE_GITHUB_CLIENT_ID`, `FORGE_GITHUB_CLIENT_SECRET`, `FORGE_GITHUB_ALLOWED_USER_IDS`, and `FORGE_SETUP_TOKEN` (at least 16 characters). Leave `FORGE_ALLOW_SIGNUP` unset. The setup token is what creates the first owner. Without it, a public empty server refuses signup instead of letting the first visitor claim it. The dashboard talks to the API through loopback, so checking the client IP does not identify that visitor.
 6. `deploy/oci/install-forge.sh` builds `linux/arm64` binaries, builds the dashboard, and installs `forge-api.service`, `forge-worker.service`, and `forge-dashboard.service`. It has not been executed on an ARM host. Do not treat `deploy/aws/user-data.sh` as this installer. Review the script before running it.
 
@@ -95,41 +91,192 @@ Planning numbers, not measurements of this VM. "Cap" means systemd enforces it.
   days. 20% of 12 GB is about 2.4 GB. An idle Forge may sit below that; check
   `free -h` after a day. Do not generate fake load.
 
-## First deployment commands
+## Apply, step by step
 
-Do not run these until you have reviewed `terraform plan` and accepted that it creates a real Always Free VM. Nothing here has been applied.
+Nothing here has been run against a tenancy or an Ubuntu VM. Stop at the first
+check that fails. "Laptop" blocks are PowerShell; "VM" blocks run in the SSH
+session.
 
-```text
-cd deploy/oci
-terraform init -backend=false
-terraform validate
-terraform plan -var confirm_apply=create-always-free-vm -var compartment_ocid=... -var availability_domain=... -var image_ocid=ARM64_UBUNTU_OCID -var ssh_public_key=... -var ssh_cidr=YOUR.IP.IP.IP/32
+### 0. `main` has the fixes
+
+Check, on the laptop:
+
+```powershell
+git grep -q GO_VERSION=1.26.12 main -- deploy/oci/install-forge.sh; $?
+git grep -q disable_redirects main -- internal/proxy/caddy.go; $?
 ```
 
-`image_ocid` must be an aarch64 Ubuntu image from the tenancy home region. Shape defaults are 2 OCPUs, 12 GB, and a 50 GB boot volume, out of the 200 GB Always Free block pool. There is no NAT Gateway and no load balancer. SSH is only your CIDR. Ports 80 and 443 are public. 5432, 6379, 2019, 3000, and 8080 are not.
+Both print `True`.
 
-After the VM exists and you can SSH in, copy the repository to `/opt/forge`, copy `deploy/oci/forge.env.example` to `/etc/forge/forge.env`, fill it, `chmod 0600`, and run:
+### 1. Accounts
+
+Create the Oracle account, a budget alert at the smallest amount, and an API key
+for `~/.oci/config`. Pick a domain you control. Register a GitHub OAuth app with
+callback `https://console.ZONE/forge-api/integrations/github/callback`. Install
+Terraform 1.5 or later.
+
+Check: `terraform version` prints 1.5 or later. The tenancy's Limits page shows
+A1 at 2 OCPUs and 12 GB, unused, and no other volume uses the 200 GB pool.
+
+### 2. Plan
+
+Put these in `forge-oci.tfvars` in your home folder, outside the repository:
+`confirm_apply = "create-always-free-vm"`, `compartment_ocid`,
+`availability_domain`, `image_ocid` (Ubuntu 24.04 **aarch64**, home region),
+`ssh_public_key` and `ssh_cidr` (your public IP as `/32`).
+
+```powershell
+cd deploy/oci
+terraform init
+terraform validate
+terraform plan "-var-file=$HOME\forge-oci.tfvars" "-out=forge.tfplan"
+```
+
+Check: `6 to add, 0 to change, 0 to destroy`; shape `VM.Standard.A1.Flex` with
+2 OCPUs and 12 GB; 50 GB boot volume; port 22 open to your IP only.
+
+### 3. Apply
+
+```powershell
+terraform apply forge.tfplan
+terraform output public_ip
+```
+
+Check: an IPv4 address is printed. "Out of host capacity" means try another
+availability domain or wait. Keep the state file, and do not commit it.
+
+### 4. First boot
+
+VM, after `ssh ubuntu@PUBLIC_IP`:
+
+```text
+cloud-init status --wait                                      # status: done
+uname -m                                                      # aarch64
+systemctl is-active docker                                    # active
+sudo grep -c '^-A INPUT -j REJECT' /etc/iptables/rules.v4     # 1
+```
+
+If the last is not `1`, the installer cannot open 80 and 443; look at the rules
+file first. Never run `ufw enable` on this image.
+
+### 5. DNS
+
+Add the two records under [Domain](#domain) (on Cloudflare, "DNS only"). Do this
+before installing: Caddy asks Let's Encrypt as soon as the worker starts, and
+failed attempts are rate limited.
+
+Check: `nslookup console.ZONE` and `nslookup test.ZONE` return the VM address.
+
+### 6. Copy the code
+
+Laptop, from the repository root. The two `-c` settings stop Windows from
+putting CRLF line endings into the shell scripts.
+
+```powershell
+git -c core.autocrlf=false -c core.eol=lf archive --format=tar.gz -o forge.tar.gz main
+scp forge.tar.gz ubuntu@PUBLIC_IP:
+```
+
+VM:
+
+```text
+sudo mkdir -p /opt/forge
+sudo tar -xzf forge.tar.gz -C /opt/forge
+tr -cd '\r' < /opt/forge/deploy/oci/install-forge.sh | wc -c   # 0
+```
+
+### 7. Settings
+
+VM:
+
+```text
+sudo install -d -m 0755 /etc/forge
+sudo install -m 0600 /opt/forge/deploy/oci/forge.env.example /etc/forge/forge.env
+sudo nano /etc/forge/forge.env
+```
+
+Fill in the database and Redis URLs (both on `127.0.0.1`),
+`FORGE_POSTGRES_PASSWORD`, `FORGE_SETUP_TOKEN` (16 characters or more), the
+GitHub client id and secret, and `FORGE_GITHUB_ALLOWED_USER_IDS`. Make sure
+these are present too:
+
+```text
+FORGE_PUBLIC_BASE=https://console.ZONE
+FORGE_WEBHOOK_BASE=https://console.ZONE/forge-api
+FORGE_APPS_DOMAIN=ZONE
+FORGE_CONTROL_HOST=console.ZONE
+FORGE_API_ADDR=127.0.0.1:8080
+FORGE_CADDY_ADMIN_BIND=127.0.0.1:2019
+FORGE_CADDY_UPSTREAM_HOST=127.0.0.1
+FORGE_DASHBOARD_UPSTREAM=127.0.0.1:3000
+FORGE_DATA_KEY_FILE=/var/lib/forge/data.key
+```
+
+Check, printing names only; every name above appears once:
+
+```text
+sudo sed -n 's/^\(FORGE_[A-Z_]*\)=..*/\1/p' /etc/forge/forge.env
+```
+
+### 8. Install
+
+VM:
 
 ```text
 sudo /opt/forge/deploy/oci/install-forge.sh
 sudo /opt/forge/deploy/oci/install-forge.sh check
+/usr/local/go/bin/go version
 ```
 
-The script adds 80 and 443 to the image's iptables rules and leaves SSH as it was. OCI must still limit port 22 to your IP; do not open port 22 to the internet as a shortcut.
+Check: every unit is `active`, Redis answers `PONG`, the health request
+succeeds, Go is `go1.26.12 linux/arm64`, and PostgreSQL, Redis, 8080, 3000 and
+2019 listen on loopback only.
 
-Create the owner through an SSH tunnel before treating the site as public:
+### 9. Ports, then reboot
 
-```text
-ssh -L 3000:127.0.0.1:3000 ubuntu@THE_PUBLIC_IP
+Laptop:
+
+```powershell
+foreach ($p in 22,80,443,2019,3000,5432,6379,8080) { "$p " + (Test-NetConnection PUBLIC_IP -Port $p -WarningAction SilentlyContinue).TcpTestSucceeded }
 ```
 
-Open `http://127.0.0.1:3000` and enter `FORGE_SETUP_TOKEN`. The installer does not print that token.
+Check: `True` for 22, 80 and 443 only. Reboot the VM, then run this and step
+8's `check` again.
 
-Rollback of the two Go binaries, without touching the database:
+### 10. Certificate
 
-```text
-sudo /opt/forge/deploy/oci/install-forge.sh rollback
+Laptop:
+
+```powershell
+$h="console.ZONE"; $c=[Net.Sockets.TcpClient]::new($h,443); $s=[Net.Security.SslStream]::new($c.GetStream()); $s.AuthenticateAsClient($h); $s.RemoteCertificate.Issuer; $c.Close()
 ```
+
+Check: the issuer names Let's Encrypt. If not, read
+`journalctl -u caddy --since -15min` on the VM.
+
+### 11. First owner
+
+`http://console.ZONE` also serves the dashboard and does not redirect to HTTPS,
+so never type a password there. Use a tunnel:
+
+```powershell
+ssh -L 3000:127.0.0.1:3000 ubuntu@PUBLIC_IP
+```
+
+Open `http://127.0.0.1:3000` and enter `FORGE_SETUP_TOKEN`; the installer does
+not print it. Check: a second password signup is refused.
+
+### 12. First deploy
+
+Follow steps 5 to 13 of `docs/OCI_ACCEPTANCE.md`. Open the app at
+`https://SLUG.ZONE`: the URL the dashboard shows is built from
+`FORGE_PROXY_PUBLIC_BASE` and does not use your zone.
+
+### Undo
+
+`sudo /opt/forge/deploy/oci/install-forge.sh rollback` restores the previous API
+and worker binaries without touching the database. `terraform destroy` removes
+the VM with its disk and every database on it.
 
 ## Domain
 
