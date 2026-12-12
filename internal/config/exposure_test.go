@@ -127,3 +127,10 @@ func TestOracleInstallerRequiresHostSettings(t *testing.T) {
 		}
 	}
 }
+
+// The memory budget reserves room for one build. The worker default is four.
+func TestOracleWorkerRunsOneBuildAtATime(t *testing.T) {
+	if !strings.Contains(readRepoFile(t, "deploy/oci/forge-worker.service"), "\nEnvironment=FORGE_MAX_INFLIGHT_PER_NODE=1\n") {
+		t.Error("forge-worker.service must limit the worker to one job at a time")
+	}
+}
