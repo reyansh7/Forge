@@ -3,7 +3,7 @@
 # be 127.0.0.1:2019 or the next reload will publish admin again.
 {
 	admin 127.0.0.1:2019
-	auto_https off
+	auto_https disable_redirects
 }
 
 :80 {
