@@ -13,8 +13,9 @@ import (
 )
 
 // contextDone matches BuildKit's final line for one context transfer.
-// The size token is what the daemon received, not the workspace quota.
-var contextDone = regexp.MustCompile(`transferring context: (\S+) ([\d.]+)s done`)
+// The size token is what the daemon received, not the workspace quota. Newer
+// BuildKit leaves the duration out when a transfer is very fast.
+var contextDone = regexp.MustCompile(`transferring context: (\S+)(?: ([\d.]+)s)? done`)
 
 func TestDockerContextDropsCachesKeepsDatasets(t *testing.T) {
 	if _, err := exec.LookPath("docker"); err != nil {
@@ -114,9 +115,11 @@ func mustContext(t *testing.T, log string) (int64, float64) {
 		}
 		if n >= best {
 			best = n
-			sec, err = strconv.ParseFloat(m[2], 64)
-			if err != nil {
-				t.Fatal(err)
+			sec = 0
+			if m[2] != "" {
+				if sec, err = strconv.ParseFloat(m[2], 64); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 	}
@@ -129,5 +132,17 @@ func assertImage(t *testing.T, image, script string) {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("image %s contents: %v\n%s", image, err, out)
+	}
+}
+
+func TestContextLineWithAndWithoutDuration(t *testing.T) {
+	for log, want := range map[string]float64{
+		"#3 transferring context: 351B done\n#5 transferring context: 1.05MB done\n": 0,
+		"#5 transferring context: 1.05MB 0.2s done\n":                                0.2,
+	} {
+		size, sec := mustContext(t, log)
+		if size < 1_000_000 || sec != want {
+			t.Fatalf("size=%d sec=%v from %q", size, sec, log)
+		}
 	}
 }
