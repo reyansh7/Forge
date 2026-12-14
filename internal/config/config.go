@@ -128,7 +128,7 @@ type Config struct {
 	AppsDomain string
 
 	// ControlHost is the dashboard origin Caddy publishes when AppsDomain
-	// is set (console.forge.com). It proxies to DashboardUpstream so
+	// is set (the zone itself, such as forge.example.com). It proxies to DashboardUpstream so
 	// GitHub can reach /forge-api/webhooks without publishing :8080.
 	ControlHost       string
 	DashboardUpstream string

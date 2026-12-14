@@ -10,7 +10,7 @@ You need:
 
 - An OCI tenancy whose home region has Ampere A1 capacity. "Out of host capacity" means try another availability domain or wait. Do not upgrade to paid to get around that unless you accept charges.
 - A domain you control. `forge.com` in examples is a name, not proof this project owns that zone. Set `FORGE_APPS_DOMAIN` to your zone.
-- A GitHub OAuth app whose callback is `https://console.<your-zone>/forge-api/integrations/github/callback`, and your numeric GitHub user id.
+- A GitHub OAuth app whose callback is `https://<your-zone>/forge-api/integrations/github/callback`, and your numeric GitHub user id.
 - No paid services. Do not add a NAT Gateway, a load balancer, a managed database, or a second paid volume.
 
 Confirm the live allowance on [Always Free Resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) and in the tenancy Limits page. As checked on 2026-12-13, Always Free Ampere A1 is 2 OCPUs and 12 GB total, block storage is 200 GB combined, object storage is 20 GB, and outbound transfer is 10 TB per month. The default boot volume is 50 GB of that block pool. Idle A1 instances can be reclaimed when, over seven days, CPU and network stay under 20 percent and memory stays under 20 percent. A quiet personal PaaS can hit that. This repository does not generate fake load to avoid reclamation.
@@ -29,6 +29,15 @@ Use an aarch64 Ubuntu LTS image OCID from that home region. An AMD64 image will 
 
 Cloud-init installs Docker. It does not install Forge. The installer opens 80 and 443 in the image's iptables rules; Oracle warns that UFW can stop these images booting.
 
+## Hostnames
+
+The dashboard is served on the zone itself and each application on
+`{slug}.zone`. Application names cannot take the zone, and labels such as
+`www`, `console`, `api` and `forge` are reserved. The session cookie is
+host-only, so applications never receive it. Applications are still the same
+site as the dashboard: writes are protected by the origin check, and an
+application can set a cookie for the whole zone. Deploy trusted code only.
+
 ## DNS
 
 After the instance has a public IPv4:
@@ -36,7 +45,7 @@ After the instance has a public IPv4:
 | Type | Host | Value |
 |------|------|--------|
 | A | `*` | that IPv4 |
-| A | `console` | that IPv4 |
+| A | `@` (the zone itself) | that IPv4 |
 
 A wildcard answers `myapp.your-zone` without a new record. Caddy still has to route that name and obtain a certificate. Creating the DNS record is an operator action. This repository does not change DNS.
 
@@ -48,12 +57,12 @@ The production layout is the existing processes, supervised by systemd, not thre
 2. Build `cmd/api` and `cmd/worker` on the VM (`GOARCH=arm64`) or copy those two binaries built for `linux/arm64`.
 3. Build the Next.js dashboard with `npm ci` and `npm run build`, then `npm run start` bound to `127.0.0.1:3000`.
 4. Run Caddy from `deploy/oci/Caddyfile` with ports 80 and 443 public and admin on `127.0.0.1:2019` only.
-5. Put secrets in `/etc/forge/forge.env`, mode `0600`, owned by the service user. Required names include `FORGE_DATABASE_URL`, `FORGE_REDIS_URL`, `FORGE_DATA_KEY_FILE`, `FORGE_PUBLIC_BASE=https://console.your-zone`, `FORGE_WEBHOOK_BASE=https://console.your-zone/forge-api`, `FORGE_APPS_DOMAIN`, `FORGE_CONTROL_HOST=console.your-zone`, `FORGE_GITHUB_CLIENT_ID`, `FORGE_GITHUB_CLIENT_SECRET`, `FORGE_GITHUB_ALLOWED_USER_IDS`, and `FORGE_SETUP_TOKEN` (at least 16 characters). Leave `FORGE_ALLOW_SIGNUP` unset. The setup token is what creates the first owner. Without it, a public empty server refuses signup instead of letting the first visitor claim it. The dashboard talks to the API through loopback, so checking the client IP does not identify that visitor.
+5. Put secrets in `/etc/forge/forge.env`, mode `0600`, owned by the service user. Required names include `FORGE_DATABASE_URL`, `FORGE_REDIS_URL`, `FORGE_DATA_KEY_FILE`, `FORGE_PUBLIC_BASE=https://your-zone`, `FORGE_WEBHOOK_BASE=https://your-zone/forge-api`, `FORGE_APPS_DOMAIN`, `FORGE_CONTROL_HOST=your-zone`, `FORGE_GITHUB_CLIENT_ID`, `FORGE_GITHUB_CLIENT_SECRET`, `FORGE_GITHUB_ALLOWED_USER_IDS`, and `FORGE_SETUP_TOKEN` (at least 16 characters). Leave `FORGE_ALLOW_SIGNUP` unset. The setup token is what creates the first owner. Without it, a public empty server refuses signup instead of letting the first visitor claim it. The dashboard talks to the API through loopback, so checking the client IP does not identify that visitor.
 6. `deploy/oci/install-forge.sh` builds `linux/arm64` binaries, builds the dashboard, and installs `forge-api.service`, `forge-worker.service`, and `forge-dashboard.service`. It has not been executed on an ARM host. Do not treat `deploy/aws/user-data.sh` as this installer. Review the script before running it.
 
 ## First owner and GitHub
 
-Open `https://console.your-zone` and create the first password account, or sign in with an allowlisted GitHub user. The next password signup is rejected. Connect a repository from the application GitHub card, save the branch, and confirm the card says the webhook was registered. A Git URL alone does not enable push-to-deploy.
+Open `https://your-zone` and create the first password account, or sign in with an allowlisted GitHub user. The next password signup is rejected. Connect a repository from the application GitHub card, save the branch, and confirm the card says the webhook was registered. A Git URL alone does not enable push-to-deploy.
 
 ## HTTPS
 
@@ -148,7 +157,7 @@ Both print `True`.
 
 Create the Oracle account, a budget alert at the smallest amount, and an API key
 for `~/.oci/config`. Pick a domain you control. Register a GitHub OAuth app with
-callback `https://console.ZONE/forge-api/integrations/github/callback`. Install
+callback `https://ZONE/forge-api/integrations/github/callback`. Install
 Terraform 1.5 or later.
 
 Check: `terraform version` prints 1.5 or later. The tenancy's Limits page shows
@@ -212,7 +221,7 @@ A free DuckDNS name works: `ZONE` is `NAME.duckdns.org`, you set its IP to the
 VM's address on duckdns.org, and every name under it resolves there without
 extra records. Keep the DuckDNS token private.
 
-Check: `nslookup console.ZONE` and `nslookup test.ZONE` return the VM address.
+Check: `nslookup ZONE` and `nslookup test.ZONE` return the VM address.
 
 ### 6. Copy the code
 
@@ -248,10 +257,10 @@ GitHub client id and secret, and `FORGE_GITHUB_ALLOWED_USER_IDS`. Make sure
 these are present too:
 
 ```text
-FORGE_PUBLIC_BASE=https://console.ZONE
-FORGE_WEBHOOK_BASE=https://console.ZONE/forge-api
+FORGE_PUBLIC_BASE=https://ZONE
+FORGE_WEBHOOK_BASE=https://ZONE/forge-api
 FORGE_APPS_DOMAIN=ZONE
-FORGE_CONTROL_HOST=console.ZONE
+FORGE_CONTROL_HOST=ZONE
 FORGE_API_ADDR=127.0.0.1:8080
 FORGE_CADDY_ADMIN_BIND=127.0.0.1:2019
 FORGE_CADDY_UPSTREAM_HOST=127.0.0.1
@@ -312,7 +321,7 @@ Check: `True` for 22, 80 and 443 only. Reboot the VM, then run this and step
 Laptop:
 
 ```powershell
-$h="console.ZONE"; $c=[Net.Sockets.TcpClient]::new($h,443); $s=[Net.Security.SslStream]::new($c.GetStream()); $s.AuthenticateAsClient($h); $s.RemoteCertificate.Issuer; $c.Close()
+$h="ZONE"; $c=[Net.Sockets.TcpClient]::new($h,443); $s=[Net.Security.SslStream]::new($c.GetStream()); $s.AuthenticateAsClient($h); $s.RemoteCertificate.Issuer; $c.Close()
 ```
 
 Check: the issuer names Let's Encrypt. If not, read
@@ -320,7 +329,7 @@ Check: the issuer names Let's Encrypt. If not, read
 
 ### 11. First owner
 
-`http://console.ZONE` redirects to HTTPS. Create the owner through a tunnel, so
+`http://ZONE` redirects to HTTPS. Create the owner through a tunnel, so
 it exists before anyone else can reach the sign-up page:
 
 ```powershell
@@ -344,12 +353,12 @@ the VM with its disk and every database on it.
 
 ## Domain
 
-Use a zone you control. This repository does not show that `forge.com` belongs to the operator. Set `FORGE_APPS_DOMAIN` to that zone and `FORGE_CONTROL_HOST` to `console.that-zone`. DNS, at your DNS host, not in Terraform:
+Use a zone you control. This repository does not show that `forge.com` belongs to the operator. Set `FORGE_APPS_DOMAIN` to that zone and `FORGE_CONTROL_HOST` to the same zone: the dashboard is served on the zone itself and applications on `{slug}.zone`. DNS, at your DNS host, not in Terraform:
 
 | Type | Host | Value |
 |------|------|--------|
 | A | `*` | the VM IPv4 |
-| A | `console` | the VM IPv4 |
+| A | `@` (the zone itself) | the VM IPv4 |
 
 A wildcard answers new application names. Caddy still has to route each name and obtain a certificate. Per-host ACME is the mechanism to test. A wildcard DNS-01 certificate is not implemented.
 
