@@ -13,7 +13,7 @@ You need:
 - A GitHub OAuth app whose callback is `https://<your-zone>/forge-api/integrations/github/callback`, and your numeric GitHub user id.
 - No paid services. Do not add a NAT Gateway, a load balancer, a managed database, or a second paid volume.
 
-Confirm the live allowance on [Always Free Resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) and in the tenancy Limits page. As checked on 2026-12-13, Always Free Ampere A1 is 2 OCPUs and 12 GB total, block storage is 200 GB combined, object storage is 20 GB, and outbound transfer is 10 TB per month. The default boot volume is 50 GB of that block pool. Idle A1 instances can be reclaimed when, over seven days, CPU and network stay under 20 percent and memory stays under 20 percent. A quiet personal PaaS can hit that. This repository does not generate fake load to avoid reclamation.
+Confirm the live allowance on [Always Free Resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) and in the tenancy Limits page. As checked on 2026-12-13, Always Free Ampere A1 is 2 OCPUs and 12 GB total, block storage is 200 GB combined, object storage is 20 GB, and outbound transfer is 10 TB per month. Oracle's default boot volume is 50 GB; this repository's Terraform asks for 100 GB of that pool. Idle A1 instances can be reclaimed when, over seven days, CPU and network stay under 20 percent and memory stays under 20 percent. A quiet personal PaaS can hit that. This repository does not generate fake load to avoid reclamation.
 
 South Korea North (Chuncheon) is excluded for Always Free A1 in Oracle's current page.
 
@@ -78,8 +78,9 @@ Do not point a release's route at a container that has not passed its health che
   the newest dump into a new database, `forge_restore_check`, prints row counts
   beside the live ones, and refuses to run if that database already exists. It
   never drops anything.
-- Secrets in the dump are sealed. Without the same data-key file they cannot be
-  read, so keep that file off this VM too.
+- Treat a dump as secret. Environment values are sealed and need the same
+  data-key file, so keep that off this VM too, but rows restored from an older
+  install can still be plaintext.
 - Dumps are never deleted, so prune old ones by hand.
 - The dump holds Forge's database, not data inside application volumes.
 - Always Free includes five manual boot-volume backups. Nothing here creates or

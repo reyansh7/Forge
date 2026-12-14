@@ -92,6 +92,8 @@ settings are optional and off when unset, apart from
 `FORGE_BUILD_TIMEOUT_MINUTES` (20) and `FORGE_ROLLBACK_IMAGES` (3): the worker
 now removes older application images, so a rollback past those needs a rebuild.
 Node applications move to Node 24 on their next deploy.
+`FORGE_BUILD_TIMEOUT_MINUTES=0` turns the build deadline off.
+`FORGE_ROLLBACK_IMAGES` has no off value: below 1 means 3.
 
 ## Env encryption and upgrades
 

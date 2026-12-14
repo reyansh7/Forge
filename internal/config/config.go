@@ -45,8 +45,8 @@ type Config struct {
 	// forces a build. The index is not a shared package cache.
 	BuildCache bool
 
-	// Server protection settings. Zero turns each one off, which is the
-	// default for development; the server's worker unit sets them.
+	// Server protection settings; the server's worker unit sets them. Zero
+	// turns a limit off. RollbackImages has no off value: below 1 means 3.
 	BuildCgroupParent string        // FORGE_BUILD_CGROUP_PARENT
 	BuildTimeout      time.Duration // FORGE_BUILD_TIMEOUT_MINUTES, default 20
 	WorkloadMemoryMB  int           // FORGE_WORKLOAD_MEMORY_MB
@@ -263,7 +263,7 @@ func common() (Config, error) {
 		WorkspaceMaxBytes:    getenvInt64("FORGE_WORKSPACE_MAX_BYTES", DefaultWorkspaceMaxBytes),
 		BuildCache:           buildCacheEnabled(getenv("FORGE_BUILD_CACHE", "")),
 		BuildCgroupParent:    strings.TrimSpace(os.Getenv("FORGE_BUILD_CGROUP_PARENT")),
-		BuildTimeout:         time.Duration(getenvInt("FORGE_BUILD_TIMEOUT_MINUTES", 20)) * time.Minute,
+		BuildTimeout:         time.Duration(getenvIntOrOff("FORGE_BUILD_TIMEOUT_MINUTES", 20)) * time.Minute,
 		WorkloadMemoryMB:     getenvInt("FORGE_WORKLOAD_MEMORY_MB", 0),
 		MinFreeDiskMB:        getenvInt64("FORGE_MIN_FREE_DISK_MB", 0),
 		RollbackImages:       getenvInt("FORGE_ROLLBACK_IMAGES", 3),
@@ -478,6 +478,14 @@ func getenvInt(key string, fallback int) int {
 		return fallback
 	}
 	return n
+}
+
+// getenvIntOrOff is getenvInt for a setting where an explicit 0 means off.
+func getenvIntOrOff(key string, fallback int) int {
+	if strings.TrimSpace(os.Getenv(key)) == "0" {
+		return 0
+	}
+	return getenvInt(key, fallback)
 }
 
 func getenvInt64(key string, fallback int64) int64 {

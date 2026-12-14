@@ -3,7 +3,7 @@
 # live one. Never writes to the live database, and leaves the scratch
 # database for you to inspect and drop.
 #
-#   sudo deploy/oci/restore-drill.sh [dump.sql]
+#   sudo sh deploy/oci/restore-drill.sh [dump.sql]
 set -eu
 SCRATCH=forge_restore_check
 dump=${1:-$(ls -1t /var/lib/forge/backups/forge-*.sql | head -n 1)}
@@ -19,5 +19,5 @@ count="SELECT 'projects',count(*) FROM projects UNION ALL SELECT 'applications',
 echo "restored from $dump"
 echo "--- scratch"; pg "psql -tA -d $SCRATCH -c \"$count\""
 echo "--- live";    pg "psql -tA -d forge -c \"$count\""
-echo "Secrets in the dump are sealed: they are only readable with the same data.key."
+echo "The dump may hold secrets: keep it private. Sealed values also need the same data.key."
 echo "When done: sudo -u postgres dropdb $SCRATCH"

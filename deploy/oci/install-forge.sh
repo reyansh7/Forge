@@ -219,9 +219,15 @@ ensure_node() {
 ensure_swap() {
   if ! swapon --show=NAME --noheadings | grep -qx "$SWAPFILE"; then
     if [ ! -f "$SWAPFILE" ]; then
-      fallocate -l 2G "$SWAPFILE"
-      chmod 0600 "$SWAPFILE"
-      mkswap "$SWAPFILE"
+      # Built under another name: a half-made file left at $SWAPFILE would
+      # be taken as finished by the next run and swapon would reject it.
+      rm -f "$SWAPFILE.new"
+      if ! { fallocate -l 2G "$SWAPFILE.new" && chmod 0600 "$SWAPFILE.new" && mkswap "$SWAPFILE.new"; }; then
+        rm -f "$SWAPFILE.new"
+        echo "could not create the swap file; free some disk space and run again" >&2
+        exit 1
+      fi
+      mv "$SWAPFILE.new" "$SWAPFILE"
     fi
     swapon "$SWAPFILE"
   fi
@@ -235,7 +241,14 @@ ensure_swap() {
 configure_docker() {
   if [ ! -f /etc/docker/daemon.json ]; then
     install -D -m 0644 "$REPO/deploy/oci/daemon.json" /etc/docker/daemon.json
+    # live-restore is not yet in force for the daemon being stopped, and
+    # older containers have no restart policy.
+    running=$(docker ps -q 2>/dev/null || true)
     systemctl restart docker
+    if [ -n "$running" ]; then
+      # shellcheck disable=SC2086  # one argument per container id
+      docker start $running >/dev/null
+    fi
   elif ! cmp -s "$REPO/deploy/oci/daemon.json" /etc/docker/daemon.json; then
     echo "warning: /etc/docker/daemon.json differs from deploy/oci/daemon.json; left as it is" >&2
   fi

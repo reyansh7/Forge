@@ -26,5 +26,6 @@ docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}'
 echo "== images"; docker image ls --format '{{.Repository}} {{.Size}}'
 echo "== API latency, $n requests, 8 at a time (seconds)"
 seq "$n" | xargs -P 8 -I{} curl -s -o /dev/null -w '%{time_total} %{http_code}\n' "$api" |
-  sort -n | awk '{t[NR]=$1; if ($2 != 200) bad++}
-    END {printf "p50=%s p95=%s p99=%s max=%s errors=%d\n", t[int(NR*.5)], t[int(NR*.95)], t[int(NR*.99)], t[NR], bad}'
+  sort -n | awk 'function at(p,  i) {i = int(NR*p); return t[i < 1 ? 1 : i]}
+    {t[NR]=$1; if ($2 != 200) bad++}
+    END {printf "p50=%s p95=%s p99=%s max=%s errors=%d\n", at(.5), at(.95), at(.99), t[NR], bad}'
