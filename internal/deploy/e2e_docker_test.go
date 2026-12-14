@@ -85,6 +85,7 @@ func TestEndToEndFaults(t *testing.T) {
 		Router:       proxy.Caddy{AdminURL: "http://127.0.0.1:2019", UpstreamHost: "127.0.0.1", AdminBind: "127.0.0.1:2019"},
 		WorkspaceDir: t.TempDir(), ProxyBase: "http://127.0.0.1:80",
 		HealthTimeout: 15 * time.Second, BuildTimeout: 2 * time.Minute, RouteMu: &sync.Mutex{},
+		BuildCache: pg,
 	}
 
 	run := func(h Handler, d store.Deployment) store.Deployment {
@@ -218,6 +219,27 @@ func TestEndToEndFaults(t *testing.T) {
 		t.Fatalf("rollback = %s %s", got.Status, got.ErrorMessage)
 	}
 	serving("v1", "rollback after image cleanup")
+
+	// Image cleanup can delete an image the build cache still points to.
+	// The next identical deploy must rebuild instead of failing.
+	first := deploy(base, serves("cached"))
+	hit := deploy(base, serves("cached"))
+	if hit.Status != store.StatusLive || !strings.Contains(hit.BuildLog, "build cache hit") {
+		t.Fatalf("expected a cache hit, got %s: %s", hit.Status, hit.ErrorMessage)
+	}
+	if got := deploy(base, serves("v1")); got.Status != store.StatusLive {
+		t.Fatalf("v1 again = %s %s", got.Status, got.ErrorMessage)
+	}
+	for _, d := range []store.Deployment{first, hit} {
+		sh(t, "docker", "rmi", "-f", "forge-app-"+strings.ReplaceAll(d.ID, "-", ""))
+	}
+	if got := deploy(base, serves("cached")); got.Status != store.StatusLive {
+		t.Fatalf("deploy after the cached image was removed = %s %s", got.Status, got.ErrorMessage)
+	}
+	serving("cached", "cached image removed")
+	if got := deploy(base, serves("v1")); got.Status != store.StatusLive {
+		t.Fatalf("v1 again = %s %s", got.Status, got.ErrorMessage)
+	}
 
 	// A worker that dies mid-build writes nothing more. Cancelling its
 	// context has the same effect on the database.

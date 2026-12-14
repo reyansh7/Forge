@@ -122,7 +122,7 @@ file overrides them.
 | Caddy restart | routes re-applied at worker start and every 30 s | automatic | worker log |
 | Worker dies mid-build | lease expires, sweeper re-queues (at most twice) | automatic | deployment status |
 | Redis restart | worker reconnects | automatic | worker log |
-| A container reaches instance metadata | `block-metadata.sh` drops TCP 80/443 to 169.254.169.254 | | |
+| A container reaches instance metadata | `block-metadata.sh` drops TCP 80/443 to 169.254.169.254 before Docker starts | | |
 
 Not covered: nothing sends an alert, one VM is one point of failure, and losing
 the VM is recovered only from backups you copied elsewhere.
@@ -284,7 +284,8 @@ Then check the limits, here and again after the reboot in step 9:
 ```text
 cat /sys/fs/cgroup/forgebuild.slice/memory.max           # 3221225472
 systemctl is-active forgebuild-hold forge-metadata-block # active, active
-sudo iptables -S DOCKER-USER | grep -c 169.254.169.254   # 2
+sudo iptables -t raw -S PREROUTING | grep -c 169.254      # 4
+sudo sshd -T | grep -E '^(passwordauthentication|permitrootlogin)'  # both no
 swapon --show                                            # /swapfile 2G
 redis-cli config get maxmemory                           # 268435456
 /usr/local/bin/node --version                            # v24

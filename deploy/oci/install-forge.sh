@@ -245,6 +245,8 @@ configure_docker() {
   install -m 0644 "$REPO/deploy/oci/forge-metadata-block.service" /etc/systemd/system/forge-metadata-block.service
   systemctl daemon-reload
   systemctl enable --now forgebuild-hold.service
+  # Run the script here: restarting the unit would restart Docker with it.
+  /usr/local/sbin/block-metadata.sh
   systemctl enable --now forge-metadata-block.service
 }
 

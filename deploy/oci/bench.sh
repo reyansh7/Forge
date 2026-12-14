@@ -3,7 +3,7 @@
 # requests it sends to the local API. Run it idle, again during a build,
 # and again with applications deployed; keep the outputs to compare.
 #
-#   sudo deploy/oci/bench.sh [requests]
+#   sudo sh deploy/oci/bench.sh [requests]
 set -eu
 n=${1:-200}
 api=${FORGE_BENCH_URL:-http://127.0.0.1:8080/health}

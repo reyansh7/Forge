@@ -1,8 +1,7 @@
 [Unit]
 Description=Block instance metadata from containers
-After=docker.service
-Requires=docker.service
-PartOf=docker.service
+After=netfilter-persistent.service
+Before=docker.service
 
 [Service]
 Type=oneshot
@@ -10,4 +9,6 @@ RemainAfterExit=yes
 ExecStart=/usr/local/sbin/block-metadata.sh
 
 [Install]
-WantedBy=docker.service
+# Required, not wanted: without the block, Docker does not start.
+RequiredBy=docker.service
+WantedBy=multi-user.target
