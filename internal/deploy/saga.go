@@ -169,6 +169,11 @@ func (h Handler) compensate(ctx context.Context, failedDeploymentID string) {
 		}
 		return
 	}
+	// The periodic reconcile must not read the LIVE set half way through
+	// a restore and then apply it afterwards. Callers release the route
+	// lock before failing, because it is not reentrant.
+	unlock := h.lockRoutes()
+	defer unlock()
 	var problems []string
 	for _, step := range compensationOrder(view, failedDeploymentID) {
 		err := h.restorePromoted(ctx, step)

@@ -10,7 +10,7 @@ func TestResourceDefaultsAndBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"--memory", "256m", "--cpus", "0.500", "--pids-limit", "256"}
+	want := []string{"--memory", "256m", "--memory-swap", "256m", "--cpus", "0.500", "--pids-limit", "256"}
 	if len(flags) != len(want) {
 		t.Fatalf("%v", flags)
 	}
@@ -23,7 +23,7 @@ func TestResourceDefaultsAndBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if flags[1] != "512m" || flags[3] != "1.000" || flags[5] != "128" {
+	if flags[1] != "512m" || flags[3] != "512m" || flags[5] != "1.000" || flags[7] != "128" {
 		t.Fatalf("override %v", flags)
 	}
 	if err := (Resources{MemoryMB: 4096}).Validate(); err == nil {

@@ -1,0 +1,14 @@
+[Unit]
+Description=Keep the Forge build limit in place
+
+# A cgroup with no process in it can be removed, and Docker then creates
+# it again without any limit while systemd still calls the slice active.
+# One idle process inside the slice prevents the removal.
+[Service]
+Slice=forgebuild.slice
+ExecStart=/usr/bin/sleep infinity
+Restart=always
+OOMScoreAdjust=-900
+
+[Install]
+WantedBy=multi-user.target

@@ -89,6 +89,9 @@ func resourceFlags(r Resources) ([]string, error) {
 	cpus := strconv.FormatFloat(float64(got.CPUMillis)/1000, 'f', 3, 64)
 	return []string{
 		"--memory", strconv.Itoa(got.MemoryMB) + "m",
+		// Equal to --memory: no swap. Otherwise each container could use
+		// its limit again in swap and admission would stop meaning RAM.
+		"--memory-swap", strconv.Itoa(got.MemoryMB) + "m",
 		"--cpus", cpus,
 		"--pids-limit", strconv.Itoa(got.Pids),
 	}, nil

@@ -45,6 +45,14 @@ type Config struct {
 	// forces a build. The index is not a shared package cache.
 	BuildCache bool
 
+	// Server protection settings; the server's worker unit sets them. Zero
+	// turns a limit off. RollbackImages has no off value: below 1 means 3.
+	BuildCgroupParent string        // FORGE_BUILD_CGROUP_PARENT
+	BuildTimeout      time.Duration // FORGE_BUILD_TIMEOUT_MINUTES, default 20
+	WorkloadMemoryMB  int           // FORGE_WORKLOAD_MEMORY_MB
+	MinFreeDiskMB     int64         // FORGE_MIN_FREE_DISK_MB
+	RollbackImages    int           // FORGE_ROLLBACK_IMAGES, default 3
+
 	// UsageSampleEvery is how often the worker samples container CPU and
 	// memory (increment 7.17). Zero means off (FORGE_USAGE_SAMPLE_EVERY=off).
 	// Default 30s, minimum 10s. UsageRetention is how long samples are kept;
@@ -120,7 +128,7 @@ type Config struct {
 	AppsDomain string
 
 	// ControlHost is the dashboard origin Caddy publishes when AppsDomain
-	// is set (console.forge.com). It proxies to DashboardUpstream so
+	// is set (the zone itself, such as forge.example.com). It proxies to DashboardUpstream so
 	// GitHub can reach /forge-api/webhooks without publishing :8080.
 	ControlHost       string
 	DashboardUpstream string
@@ -254,6 +262,11 @@ func common() (Config, error) {
 		WorkspaceDir:         getenv("FORGE_WORKSPACE_DIR", ""),
 		WorkspaceMaxBytes:    getenvInt64("FORGE_WORKSPACE_MAX_BYTES", DefaultWorkspaceMaxBytes),
 		BuildCache:           buildCacheEnabled(getenv("FORGE_BUILD_CACHE", "")),
+		BuildCgroupParent:    strings.TrimSpace(os.Getenv("FORGE_BUILD_CGROUP_PARENT")),
+		BuildTimeout:         time.Duration(getenvIntOrOff("FORGE_BUILD_TIMEOUT_MINUTES", 20)) * time.Minute,
+		WorkloadMemoryMB:     getenvInt("FORGE_WORKLOAD_MEMORY_MB", 0),
+		MinFreeDiskMB:        getenvInt64("FORGE_MIN_FREE_DISK_MB", 0),
+		RollbackImages:       getenvInt("FORGE_ROLLBACK_IMAGES", 3),
 		CaddyAdminURL:        getenv("FORGE_CADDY_ADMIN_URL", "http://127.0.0.1:2019"),
 		CaddyAdminBind:       getenv("FORGE_CADDY_ADMIN_BIND", ""),
 		CaddyUpstreamHost:    getenv("FORGE_CADDY_UPSTREAM_HOST", "host.docker.internal"),
@@ -465,6 +478,14 @@ func getenvInt(key string, fallback int) int {
 		return fallback
 	}
 	return n
+}
+
+// getenvIntOrOff is getenvInt for a setting where an explicit 0 means off.
+func getenvIntOrOff(key string, fallback int) int {
+	if strings.TrimSpace(os.Getenv(key)) == "0" {
+		return 0
+	}
+	return getenvInt(key, fallback)
 }
 
 func getenvInt64(key string, fallback int64) int64 {

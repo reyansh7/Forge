@@ -10,12 +10,13 @@ WorkingDirectory=/opt/forge/web
 Environment=NODE_ENV=production
 Environment=HOSTNAME=127.0.0.1
 Environment=PORT=3000
-ExecStart=/usr/bin/npm run start
+ExecStart=/usr/local/bin/npm run start
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
 PrivateTmp=true
-MemoryMax=1G
+MemoryMax=512M
+OOMScoreAdjust=-500
 
 [Install]
 WantedBy=multi-user.target

@@ -65,6 +65,7 @@ func (HostFetcher) FetchRef(ctx context.Context, repositoryURL, dest, ref, token
 	}
 	args = append(args, "--", repositoryURL, dest)
 	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.WaitDelay = gitWaitDelay
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err != nil && token != "" && gitAskedForCredentials(string(out)) {
@@ -76,6 +77,7 @@ func (HostFetcher) FetchRef(ctx context.Context, repositoryURL, dest, ref, token
 		_ = os.RemoveAll(dest)
 		if mkErr := os.MkdirAll(dest, 0o700); mkErr == nil {
 			plain := exec.CommandContext(ctx, "git", args...)
+			plain.WaitDelay = gitWaitDelay
 			plain.Env = gitSafeEnv()
 			if _, perr := plain.CombinedOutput(); perr == nil {
 				return refuseIncompleteCheckout(dest)
@@ -112,11 +114,13 @@ func fetchSHA(ctx context.Context, env []string, repositoryURL, dest, sha string
 	}
 	fetch := exec.CommandContext(ctx, "git", append(append([]string{"-C", dest}, gitCommandConfig()...),
 		"fetch", "--depth", "1", "origin", sha)...)
+	fetch.WaitDelay = gitWaitDelay
 	fetch.Env = env
 	if out, err := fetch.CombinedOutput(); err != nil {
 		return fmt.Errorf("fetch: git fetch failed: %s", truncate(string(out), 300))
 	}
 	checkout := exec.CommandContext(ctx, "git", "-C", dest, "checkout", "--force", "FETCH_HEAD")
+	checkout.WaitDelay = gitWaitDelay
 	checkout.Env = env
 	if out, err := checkout.CombinedOutput(); err != nil {
 		return fmt.Errorf("fetch: git checkout failed: %s", truncate(string(out), 300))

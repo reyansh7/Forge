@@ -102,7 +102,13 @@ type Instance struct {
 //
 // The worker is the control plane: it may invoke docker. User code runs
 // *inside* build and run, not as `sh -c` on the host.
-type HostDocker struct{}
+type HostDocker struct {
+	// BuildCgroupParent bounds docker build. Empty leaves it unbounded.
+	BuildCgroupParent string
+	// MemoryBudgetMB is the sum of container memory limits this host
+	// accepts. Zero disables admission.
+	MemoryBudgetMB int
+}
 
 // StageBuildInputs writes the Dockerfile recipe and the public build
 // env file before a cache key is hashed or docker build runs. Build
@@ -114,7 +120,7 @@ func StageBuildInputs(dir, kind string, env []EnvPair) error {
 	return writeProductionEnv(dir, PublicBuildEnv(env))
 }
 
-func (HostDocker) Build(ctx context.Context, dir, image, kind string, env []EnvPair) (string, error) {
+func (h HostDocker) Build(ctx context.Context, dir, image, kind string, env []EnvPair) (string, error) {
 	if err := StageBuildInputs(dir, kind, env); err != nil {
 		return "", err
 	}
@@ -125,7 +131,15 @@ func (HostDocker) Build(ctx context.Context, dir, image, kind string, env []EnvP
 	if err := validateImageName(image); err != nil {
 		return "", err
 	}
+	if err := buildLimitActive(h.BuildCgroupParent); err != nil {
+		return "", err
+	}
 	args := []string{"build", "-t", image}
+	if h.BuildCgroupParent != "" {
+		// BuildKit ignores --memory. A parent cgroup is what actually
+		// bounds the RUN steps; on the server it is a systemd slice.
+		args = append(args, "--cgroup-parent", h.BuildCgroupParent)
+	}
 	for _, ev := range buildEnv {
 		if err := validateEnvPair(ev); err != nil {
 			return "", err
@@ -145,9 +159,17 @@ func (HostDocker) Build(ctx context.Context, dir, image, kind string, env []EnvP
 	// chain risk the operator accepts by deploying the repo; it is not
 	// a path onto the control-plane Postgres/Redis sockets, which stay
 	// published on loopback only.
+	// A cancelled build must not wait forever on a child that still
+	// holds the output pipe.
+	cmd.WaitDelay = 10 * time.Second
 	out, err := cmd.CombinedOutput()
 	log := string(out)
 	if err != nil {
+		// BuildKit reports the kernel kill as ResourceExhausted; the
+		// legacy builder as exit code 137.
+		if strings.Contains(log, "ResourceExhausted") || strings.Contains(log, "exit code: 137") {
+			return log, fmt.Errorf("docker build was killed, most likely for exceeding the build memory limit of this server")
+		}
 		return log, fmt.Errorf("docker build: %s", truncate(log, 400))
 	}
 	// A Dockerfile can force --platform=linux/amd64 and still exit 0
@@ -231,7 +253,7 @@ func (HostDocker) Run(ctx context.Context, image, containerName string, env []En
 // RunLimited is Run with an operator budget. A zero Resources value is
 // the historical 256 MiB / 0.5 CPU / 256 PID default. Invalid budgets
 // are rejected before Docker is invoked.
-func (HostDocker) RunLimited(ctx context.Context, image, containerName string, env []EnvPair, containerPort int, vols []VolumeMount, limits Resources) (Instance, error) {
+func (h HostDocker) RunLimited(ctx context.Context, image, containerName string, env []EnvPair, containerPort int, vols []VolumeMount, limits Resources) (Instance, error) {
 	if err := validateImageName(image); err != nil {
 		return Instance{}, err
 	}
@@ -262,6 +284,11 @@ func (HostDocker) RunLimited(ctx context.Context, image, containerName string, e
 	if err != nil {
 		return Instance{}, err
 	}
+	release, err := h.admit(ctx, limits)
+	if err != nil {
+		return Instance{}, err
+	}
+	defer release()
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -358,6 +385,11 @@ func (h HostDocker) RunJoinedLimited(ctx context.Context, image, containerName s
 	if err != nil {
 		return Instance{}, err
 	}
+	release, err := h.admit(ctx, limits)
+	if err != nil {
+		return Instance{}, err
+	}
+	defer release()
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

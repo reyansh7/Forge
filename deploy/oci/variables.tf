@@ -58,7 +58,7 @@ variable "memory_gbs" {
 
 variable "boot_volume_gbs" {
   type        = number
-  default     = 50
+  default     = 100
   description = "Counts toward the 200 GB Always Free block storage pool, shared with every other boot and data volume. A boot volume can grow later but cannot shrink."
 
   validation {

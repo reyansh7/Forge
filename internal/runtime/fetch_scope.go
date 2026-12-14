@@ -116,12 +116,14 @@ func cloneScoped(ctx context.Context, env []string, remote, dest, ref, root stri
 	args = append(args, "--", remote, dest)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Env = env
+	cmd.WaitDelay = gitWaitDelay
 	out, err := cmd.CombinedOutput()
 	if err != nil && allowCredentialRetry && gitAskedForCredentials(string(out)) {
 		_ = os.RemoveAll(dest)
 		if mkErr := os.MkdirAll(dest, 0o700); mkErr == nil {
 			plain := exec.CommandContext(ctx, "git", args...)
 			plain.Env = gitSafeEnv()
+			plain.WaitDelay = gitWaitDelay
 			if _, perr := plain.CombinedOutput(); perr == nil {
 				if coneErr := applySparseCone(ctx, gitSafeEnv(), dest, root); coneErr != nil {
 					return coneErr
@@ -164,10 +166,12 @@ func fetchSHAScoped(ctx context.Context, env []string, remote, dest, sha, root s
 	fetch := exec.CommandContext(ctx, "git", append(append([]string{"-C", dest}, gitCommandConfig()...),
 		"fetch", "--filter=blob:none", "--depth", "1", "origin", sha)...)
 	fetch.Env = env
+	fetch.WaitDelay = gitWaitDelay
 	if out, err := fetch.CombinedOutput(); err != nil {
 		return fmt.Errorf("fetch: git fetch failed: %s", truncate(string(out), 300))
 	}
 	checkout := exec.CommandContext(ctx, "git", "-C", dest, "checkout", "--force", "FETCH_HEAD")
+	checkout.WaitDelay = gitWaitDelay
 	checkout.Env = env
 	if out, err := checkout.CombinedOutput(); err != nil {
 		return fmt.Errorf("fetch: git checkout failed: %s", truncate(string(out), 300))
@@ -185,6 +189,7 @@ func applySparseCone(ctx context.Context, env []string, dest, root string) error
 	root = strings.Trim(strings.TrimSpace(root), "/")
 	cmd := exec.CommandContext(ctx, "git", append(gitCommandConfig(), "-C", dest, "sparse-checkout", "set", "--cone", "--", root)...)
 	cmd.Env = env
+	cmd.WaitDelay = gitWaitDelay
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("fetch: sparse checkout failed: %s", truncate(string(out), 300))

@@ -1,26 +1,34 @@
 [Unit]
 Description=Forge deployment worker
-After=network-online.target docker.service postgresql.service redis-server.service caddy.service forge-api.service
-Wants=docker.service
+After=network-online.target docker.service postgresql.service redis-server.service caddy.service forge-api.service forgebuild-hold.service
+# The build limit must exist before the first build: Docker would otherwise
+# create the cgroup itself, with no limit.
+Wants=docker.service forgebuild-hold.service
 
 [Service]
 Type=simple
 # The worker builds and runs containers, so this user is in the docker
 # group. The API user is not. MemoryMax does not cap docker build
-# containers; those are children of dockerd and share the VM's 12 GB.
+# containers; those are children of dockerd and are capped by
+# forgebuild.slice instead.
 User=forge-worker
 Group=forge
 SupplementaryGroups=docker
-# One build at a time: docker build has no memory cap, and the budget in
-# docs/ORACLE_DEPLOYMENT.md reserves room for one. The environment file
-# below overrides this if it sets the same name.
+# The budget in docs/ORACLE_DEPLOYMENT.md. One build at a time, inside
+# forgebuild.slice; 4096 MB of container memory limits for applications;
+# no build with less than 10 GB of disk free. The environment file below
+# overrides any of these if it sets the same name.
 Environment=FORGE_MAX_INFLIGHT_PER_NODE=1
+Environment=FORGE_BUILD_CGROUP_PARENT=forgebuild.slice
+Environment=FORGE_WORKLOAD_MEMORY_MB=4096
+Environment=FORGE_MIN_FREE_DISK_MB=10240
 EnvironmentFile=/etc/forge/forge.env
 ExecStart=/usr/local/bin/forge-worker
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
 MemoryMax=1G
+OOMScoreAdjust=-900
 
 [Install]
 WantedBy=multi-user.target

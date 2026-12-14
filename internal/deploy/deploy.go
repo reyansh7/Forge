@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/reyansh7/Forge/internal/config"
@@ -95,6 +96,17 @@ type Handler struct {
 	// Nil skips reuse. Production sets it when FORGE_BUILD_CACHE is not off.
 	// A hit still runs the container and the health check.
 	BuildCache BuildCacheIndex
+	// BuildTimeout ends a build that hangs. Without it one build holds the
+	// worker's only slot, and keeps renewing its lease, forever. Zero
+	// means no limit.
+	BuildTimeout time.Duration
+	// MinFreeDiskMB refuses a build when the disk is nearly full.
+	// PostgreSQL is on the same disk. Zero disables the check.
+	MinFreeDiskMB int64
+	// RouteMu keeps the periodic Caddy reconcile out of the window where
+	// traffic has moved but the row is not LIVE yet. Nil when nothing
+	// reconciles.
+	RouteMu *sync.Mutex
 }
 
 type deployPayload struct {
@@ -368,6 +380,10 @@ func (h Handler) runPipeline(ctx context.Context, d store.Deployment, app store.
 		_ = h.Runner.Stop(ctx, container)
 		return h.fail(ctx, d, store.StatusDeploying, fmt.Errorf("project deploy stopped before promotion: %s", why))
 	}
+	// From here to CutoverLive, Caddy and the database disagree on
+	// purpose. The reconcile loop must not "repair" that.
+	unlockRoutes := h.lockRoutes()
+	defer unlockRoutes()
 	// Private services stay off Caddy. They are reachable by their
 	// project-network alias. An explicit local_host, or a frontend,
 	// still gets the public Host route. Loopback publish remains so
@@ -383,12 +399,14 @@ func (h Handler) runPipeline(ctx context.Context, d store.Deployment, app store.
 		if env, err := store.ParseEnvironment(d.Environment); err == nil && env == store.EnvProduction {
 			if err := h.ensurePlatformHost(ctx, app.ID, slug); err != nil {
 				_ = h.Runner.Stop(ctx, container)
+				unlockRoutes()
 				return h.fail(ctx, d, store.StatusDeploying, err)
 			}
 		}
 		if err := h.route(ctx, d); err != nil {
 			_ = h.Runner.Stop(ctx, container)
 			h.restoreRoutes(ctx)
+			unlockRoutes()
 			return h.fail(ctx, d, store.StatusDeploying, err)
 		}
 	}
@@ -408,8 +426,11 @@ func (h Handler) runPipeline(ctx context.Context, d store.Deployment, app store.
 	if err != nil {
 		_ = h.Runner.Stop(ctx, container)
 		h.restoreRoutes(ctx)
+		unlockRoutes()
 		return h.fail(ctx, d, store.StatusDeploying, err)
 	}
+	unlockRoutes()
+	h.persistContainer(ctx, d)
 	// A saga keeps the previous container until every required service
 	// is live. Single-application deploys stop it here, as before.
 	h.finishSaga(ctx, d, replaced)
@@ -449,7 +470,14 @@ func (h Handler) runBuild(ctx context.Context, d *store.Deployment, app store.Ap
 		return detect.Result{}, err
 	}
 	fetchAt := time.Now()
-	err := h.fetchSource(ctx, *d, app, work)
+	// A repository host that stops answering must not hold the slot.
+	fetchCtx := ctx
+	if h.BuildTimeout > 0 {
+		var cancel context.CancelFunc
+		fetchCtx, cancel = context.WithTimeout(ctx, h.BuildTimeout)
+		defer cancel()
+	}
+	err := h.fetchSource(fetchCtx, *d, app, work)
 	meas.fetch = measuredMS(time.Since(fetchAt))
 	if err != nil {
 		return detect.Result{}, h.fail(ctx, *d, store.StatusDetecting, err)
@@ -541,7 +569,23 @@ func (h Handler) runBuild(ctx context.Context, d *store.Deployment, app store.Ap
 	}
 	image := "forge-app-" + strings.ReplaceAll(d.ID, "-", "")
 	buildAt := time.Now()
-	log, err, cacheLabel := h.buildWithCache(ctx, app, buildDir, image, d.RuntimeKind, env)
+	// Refuse before the build, not after: a deploy that cannot start
+	// should not spend minutes and disk first.
+	// One deadline for every Docker call of the build phase. Failures are
+	// still recorded on ctx, which has not expired.
+	buildCtx := ctx
+	if h.BuildTimeout > 0 {
+		var cancel context.CancelFunc
+		buildCtx, cancel = context.WithTimeout(ctx, h.BuildTimeout)
+		defer cancel()
+	}
+	if err := h.preflight(buildCtx, app); err != nil {
+		return detect.Result{}, h.fail(ctx, *d, store.StatusBuilding, err)
+	}
+	log, err, cacheLabel := h.buildWithCache(buildCtx, app, buildDir, image, d.RuntimeKind, env)
+	if err != nil && ctx.Err() == nil && errors.Is(buildCtx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("build did not finish within %s and was stopped. The previous live release was not replaced", h.BuildTimeout)
+	}
 	meas.cache = cacheLabel
 	meas.build = measuredMS(time.Since(buildAt))
 	// The log line is Docker's own report of bytes sent as build
@@ -553,7 +597,7 @@ func (h Handler) runBuild(ctx context.Context, d *store.Deployment, app store.Ap
 		meas.contextBytes = n
 	}
 	if err == nil {
-		if n, ok := imageSize(ctx, h.Builder, image); ok {
+		if n, ok := imageSize(buildCtx, h.Builder, image); ok {
 			meas.imageKnown = true
 			meas.imageBytes = n
 		}

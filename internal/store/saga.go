@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -60,6 +61,17 @@ func ProjectNetworkName(projectID string) (string, error) {
 		return "", fmt.Errorf("project id is too short for a network name")
 	}
 	return "forgep-" + hex[:12], nil
+}
+
+// IsInternalServiceURL reports whether raw is a private service's address:
+// a bare network alias, which no public URL Forge assigns ever is.
+func IsInternalServiceURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "http" || u.Path != "/" {
+		return false
+	}
+	host := u.Hostname()
+	return host != "" && host != "localhost" && !strings.Contains(host, ".")
 }
 
 // InternalServiceURL is the address of a container on its project network.

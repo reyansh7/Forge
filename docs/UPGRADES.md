@@ -82,6 +82,19 @@ certificate. It is now `auto_https disable_redirects`. Restart the worker and
 API. From then on Caddy asks Let's Encrypt for every active domain, so point
 DNS at the host first.
 
+## Single-VM limits (no migration)
+
+On Oracle, run `install-forge.sh` again so that `forgebuild.slice` and
+`forgebuild-hold.service` exist, then restart the worker. With
+`FORGE_BUILD_CGROUP_PARENT` set, a build is refused until the slice has a
+limit. At start the worker sets `unless-stopped` on live containers. The new
+settings are optional and off when unset, apart from
+`FORGE_BUILD_TIMEOUT_MINUTES` (20) and `FORGE_ROLLBACK_IMAGES` (3): the worker
+now removes older application images, so a rollback past those needs a rebuild.
+Node applications move to Node 24 on their next deploy.
+`FORGE_BUILD_TIMEOUT_MINUTES=0` turns the build deadline off.
+`FORGE_ROLLBACK_IMAGES` has no off value: below 1 means 3.
+
 ## Env encryption and upgrades
 
 Phase 5 seals new env values as `enc:v1:...`. Rows without that prefix still `Open` as plaintext so a restored Phase 3 dump keeps working after you set the data key. Re-saving an env var re-seals it.

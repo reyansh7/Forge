@@ -1,0 +1,13 @@
+[Unit]
+Description=Resource limit for Forge image builds
+
+# docker build ignores --memory. The worker passes this slice as the
+# build's cgroup parent, so the limit covers every RUN step. The worker
+# runs one build at a time, which makes this the per-build limit. No
+# dash in the name: systemd reads dashes in a slice name as nesting.
+[Slice]
+MemoryMax=3G
+MemorySwapMax=0
+CPUQuota=150%
+CPUWeight=50
+TasksMax=4096

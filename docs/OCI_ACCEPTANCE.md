@@ -9,12 +9,12 @@ The domain is whatever the operator controls. `forge.com` is only an example. Th
 1. `sudo /opt/forge/deploy/oci/install-forge.sh check` shows postgresql, redis-server, caddy, forge-api, forge-worker, and forge-dashboard active, and `GET http://127.0.0.1:8080/health` returns 200.
 2. From the operator's machine, `ssh -L 3000:127.0.0.1:3000 ubuntu@THE_PUBLIC_IP` and open `http://127.0.0.1:3000`. Create the owner with the setup token from `/etc/forge/forge.env`. The token is not printed by the installer.
 3. Confirm a second password signup is rejected.
-4. Disconnect the tunnel only after `FORGE_PUBLIC_BASE` is the real `https://console.YOUR_DOMAIN`.
+4. Disconnect the tunnel only after `FORGE_PUBLIC_BASE` is the real `https://YOUR_DOMAIN`.
 
 ## After DNS and HTTPS
 
-5. DNS has `A` records for `*` and `console` pointing at the VM address. Caddy obtains a certificate for the dashboard host.
-6. Sign in on `https://console.YOUR_DOMAIN`.
+5. DNS has `A` records for `*` and the zone itself (`@`) pointing at the VM address. Caddy obtains a certificate for the dashboard host.
+6. Sign in on `https://YOUR_DOMAIN`.
 7. Connect an allowlisted GitHub account and save one repository and branch. The card must show the webhook as registered.
 8. Deploy. The build log must show a `linux/arm64` image. An amd64-pinned Dockerfile must fail before it replaces the previous release.
 9. The healthy release is served at `https://APP.YOUR_DOMAIN`.

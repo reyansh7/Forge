@@ -12,6 +12,11 @@ PREV=/var/lib/forge/previous
 GO_VERSION=1.26.12
 GO_SHA256=f9d17b1a3568a74cf5ff519f43de64dd6b90460fb0fc875324b3df8aba991428
 IPTABLES_RULES=/etc/iptables/rules.v4
+# Active or Maintenance LTS only. Checksum from
+# https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt
+NODE_VERSION=24.24.0
+NODE_SHA256=1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31
+SWAPFILE=/swapfile
 
 need_root() {
   if [ "$(id -u)" -ne 0 ]; then
@@ -192,6 +197,95 @@ ensure_go() {
   rm -f "$tgz"
 }
 
+# Ubuntu's Node is end of life. Same rule as Go: official build, pinned.
+ensure_node() {
+  if [ "$(/usr/local/bin/node -v 2>/dev/null)" = "v$NODE_VERSION" ]; then
+    return
+  fi
+  txz=$(mktemp)
+  curl -fsSL -o "$txz" "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-arm64.tar.xz"
+  echo "$NODE_SHA256  $txz" | sha256sum -c -
+  rm -rf /usr/local/node
+  mkdir -p /usr/local/node
+  tar -C /usr/local/node --strip-components=1 -xJf "$txz"
+  rm -f "$txz"
+  for tool in node npm npx; do
+    ln -sfn "/usr/local/node/bin/$tool" "/usr/local/bin/$tool"
+  done
+}
+
+# Swap is a cushion against a sudden OOM kill, not extra capacity:
+# application containers are started without it.
+ensure_swap() {
+  if ! swapon --show=NAME --noheadings | grep -qx "$SWAPFILE"; then
+    if [ ! -f "$SWAPFILE" ]; then
+      # Built under another name: a half-made file left at $SWAPFILE would
+      # be taken as finished by the next run and swapon would reject it.
+      rm -f "$SWAPFILE.new"
+      if ! { fallocate -l 2G "$SWAPFILE.new" && chmod 0600 "$SWAPFILE.new" && mkswap "$SWAPFILE.new"; }; then
+        rm -f "$SWAPFILE.new"
+        echo "could not create the swap file; free some disk space and run again" >&2
+        exit 1
+      fi
+      mv "$SWAPFILE.new" "$SWAPFILE"
+    fi
+    swapon "$SWAPFILE"
+  fi
+  if ! grep -q "^$SWAPFILE " /etc/fstab; then
+    echo "$SWAPFILE none swap sw 0 0" >> /etc/fstab
+  fi
+  echo 'vm.swappiness=10' > /etc/sysctl.d/60-forge.conf
+  sysctl -q -p /etc/sysctl.d/60-forge.conf
+}
+
+configure_docker() {
+  if [ ! -f /etc/docker/daemon.json ]; then
+    install -D -m 0644 "$REPO/deploy/oci/daemon.json" /etc/docker/daemon.json
+    # live-restore is not yet in force for the daemon being stopped, and
+    # older containers have no restart policy.
+    running=$(docker ps -q 2>/dev/null || true)
+    systemctl restart docker
+    if [ -n "$running" ]; then
+      # shellcheck disable=SC2086  # one argument per container id
+      docker start $running >/dev/null
+    fi
+  elif ! cmp -s "$REPO/deploy/oci/daemon.json" /etc/docker/daemon.json; then
+    echo "warning: /etc/docker/daemon.json differs from deploy/oci/daemon.json; left as it is" >&2
+  fi
+  install -m 0644 "$REPO/deploy/oci/forgebuild.slice" /etc/systemd/system/forgebuild.slice
+  install -m 0644 "$REPO/deploy/oci/forgebuild-hold.service" /etc/systemd/system/forgebuild-hold.service
+  install -m 0755 "$REPO/deploy/oci/block-metadata.sh" /usr/local/sbin/block-metadata.sh
+  install -m 0644 "$REPO/deploy/oci/forge-metadata-block.service" /etc/systemd/system/forge-metadata-block.service
+  systemctl daemon-reload
+  systemctl enable --now forgebuild-hold.service
+  # Run the script here: restarting the unit would restart Docker with it.
+  /usr/local/sbin/block-metadata.sh
+  systemctl enable --now forge-metadata-block.service
+}
+
+configure_services() {
+  install -m 0644 "$REPO/deploy/oci/redis-forge.conf" /etc/redis/forge.conf
+  if ! grep -qxF 'include /etc/redis/forge.conf' /etc/redis/redis.conf; then
+    echo 'include /etc/redis/forge.conf' >> /etc/redis/redis.conf
+  fi
+  local pgconf
+  for pgconf in /etc/postgresql/*/main/conf.d; do
+    [ -d "$pgconf" ] && install -m 0644 "$REPO/deploy/oci/postgres-forge.conf" "$pgconf/forge.conf"
+  done
+  for unit in redis-server caddy; do
+    install -D -m 0644 "$REPO/deploy/oci/oom-protect.conf" "/etc/systemd/system/$unit.service.d/forge-oom.conf"
+  done
+  if [ -d /etc/ssh/sshd_config.d ]; then
+    install -m 0644 "$REPO/deploy/oci/sshd-forge.conf" /etc/ssh/sshd_config.d/00-forge.conf
+    if sshd -t; then
+      systemctl reload ssh 2>/dev/null || true
+    else
+      rm -f /etc/ssh/sshd_config.d/00-forge.conf
+      echo "warning: sshd rejected the Forge drop-in; SSH settings left as they were" >&2
+    fi
+  fi
+}
+
 build_forge() {
   cd "$REPO"
   save_previous
@@ -273,15 +367,18 @@ cmd_install() {
   check_env
   export DEBIAN_FRONTEND=noninteractive
   apt-get update
-  apt-get install -y ca-certificates curl openssl postgresql redis-server caddy nodejs npm docker.io iptables iproute2
-  node -e 'const n=Number(process.versions.node.split(".")[0]); if (n<18) process.exit(1)'
+  apt-get install -y ca-certificates curl openssl xz-utils postgresql redis-server caddy docker.io docker-buildx iptables iproute2
   systemctl enable --now docker
+  ensure_swap
+  configure_docker
+  configure_services
   ensure_users
   ensure_data_key
   check_env
   ensure_postgres
   ensure_redis
   ensure_go
+  ensure_node
   build_forge
   install_units
   open_firewall

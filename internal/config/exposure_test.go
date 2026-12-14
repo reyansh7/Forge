@@ -46,6 +46,7 @@ func TestOracleSecurityListOpensOnlyWebPortsToTheWorld(t *testing.T) {
 	}
 	block := regexp.MustCompile(`(?s)ingress_security_rules\s*\{(.*?)\n  \}`)
 	port := regexp.MustCompile(`min\s*=\s*(\d+)`)
+	upper := regexp.MustCompile(`max\s*=\s*(\d+)`)
 	var worldOpen []int
 	var sshRestricted bool
 	for _, m := range block.FindAllStringSubmatch(strings.ReplaceAll(string(raw), "\r\n", "\n"), -1) {
@@ -55,6 +56,9 @@ func TestOracleSecurityListOpensOnlyWebPortsToTheWorld(t *testing.T) {
 			t.Fatalf("an ingress rule has no tcp port, so it is not limited to one: %s", body)
 		}
 		n, _ := strconv.Atoi(p[1])
+		if u := upper.FindStringSubmatch(body); u == nil || u[1] != p[1] {
+			t.Errorf("an ingress rule opens a port range, not the single port %d: %s", n, body)
+		}
 		if strings.Contains(body, `"0.0.0.0/0"`) {
 			worldOpen = append(worldOpen, n)
 		} else if n == 22 && strings.Contains(body, "var.ssh_cidr") {

@@ -96,6 +96,9 @@ resource "oci_core_instance" "forge" {
     source_type             = "image"
     source_id               = var.image_ocid
     boot_volume_size_in_gbs = var.boot_volume_gbs
+    # Balanced, the default for boot volumes, written out so the plan
+    # shows it and a change to it cannot pass unnoticed.
+    boot_volume_vpus_per_gb = "10"
   }
 
   create_vnic_details {

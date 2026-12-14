@@ -161,11 +161,13 @@ func SuggestedLocalHost(name, applicationID string) string {
 // bridge alias, not a public hostname, so the reserved-label rule
 // does not apply here. An operator local_host replaces the alias.
 func BridgeAlias(name, localHost, applicationID string) string {
-	if slug := strings.ToLower(strings.TrimSpace(localHost)); slug != "" {
+	// "localhost" is never an alias: the proxy tells a private service from a
+	// public one by its address, and every container already owns that name.
+	if slug := strings.ToLower(strings.TrimSpace(localHost)); slug != "" && slug != "localhost" {
 		return slug
 	}
 	slug := slugifyLocalHost(name)
-	if slug == "" || slug == "host" || slug == "bridge" || slug == "none" {
+	if slug == "" || slug == "localhost" || slug == "host" || slug == "bridge" || slug == "none" {
 		return SuggestedLocalHost(name, applicationID)
 	}
 	if !localHostPattern.MatchString(slug) {

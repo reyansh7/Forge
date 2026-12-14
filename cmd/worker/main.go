@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -114,12 +115,16 @@ func run(log *slog.Logger) error {
 	// not leave old rows behind past the retention window.
 	go usage.RunPrune(ctx, usageSampler, usage.PruneEvery)
 
+	host := runtime.HostDocker{
+		BuildCgroupParent: cfg.BuildCgroupParent,
+		MemoryBudgetMB:    cfg.WorkloadMemoryMB,
+	}
 	deployHandler := deploy.Handler{
 		Log:     log,
 		Store:   pg,
 		Fetcher: runtime.HostFetcher{},
-		Builder: runtime.HostDocker{},
-		Runner:  runtime.HostDocker{},
+		Builder: host,
+		Runner:  host,
 		Router: proxy.Caddy{
 			AdminURL:        cfg.CaddyAdminURL,
 			AdminBind:       cfg.CaddyAdminBind,
@@ -136,6 +141,9 @@ func run(log *slog.Logger) error {
 		AppsDomain:        cfg.AppsDomain,
 		ControlHost:       cfg.ControlHost,
 		BuildCache:        buildCache(cfg.BuildCache, pg),
+		BuildTimeout:      cfg.BuildTimeout,
+		MinFreeDiskMB:     cfg.MinFreeDiskMB,
+		RouteMu:           &sync.Mutex{},
 	}
 
 	// The previous process is dead. Expire its leases so the sweeper can
@@ -197,11 +205,26 @@ func run(log *slog.Logger) error {
 
 	// Caddy's in-memory config dies on container restart. Re-apply LIVE
 	// routes so a worker start restores the proxy without a new deploy.
-	if live, err := pg.ListLiveDeployments(ctx); err != nil {
-		log.Error("list live deployments failed", "err", err)
-	} else if err := deployHandler.Router.Apply(ctx, live); err != nil {
-		log.Error("caddy reconcile failed", "err", err)
+	// Repeated, because Caddy can restart while the worker keeps running.
+	if err := deployHandler.PersistLive(ctx); err != nil {
+		log.Error("persist live containers failed", "err", err)
 	}
+	go deploy.RunEvery(ctx, 30*time.Second, func(ctx context.Context) {
+		if err := deployHandler.ReconcileRoutes(ctx); err != nil {
+			log.Error("caddy reconcile failed", "err", err)
+		}
+	})
+	go deploy.RunEvery(ctx, 6*time.Hour, func(ctx context.Context) {
+		removed, err := host.PruneImages(ctx, func(ctx context.Context) (map[string]bool, error) {
+			return pg.RetainedImages(ctx, cfg.RollbackImages)
+		})
+		if err != nil {
+			log.Error("image cleanup failed", "err", err)
+		}
+		if removed > 0 {
+			log.Info("image cleanup", "removed", removed)
+		}
+	})
 
 	log.Info("worker consuming", "node", node.Name, "node_id", node.ID, "queue_key", key, "concurrency", cfg.MaxInflightPerNode)
 	return worker.RunConcurrent(ctx, q, worker.Dispatcher{
