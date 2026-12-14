@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/reyansh7/Forge/internal/store"
 )
@@ -70,12 +71,17 @@ func (HostFetcher) Fetch(ctx context.Context, repositoryURL, dest string) error 
 		"clone", "--depth", "1", "--", repositoryURL, dest,
 	)...)
 	cmd.Env = gitSafeEnv()
+	cmd.WaitDelay = gitWaitDelay
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("fetch: git clone failed: %s", truncate(string(out), 300))
 	}
 	return refuseIncompleteCheckout(dest)
 }
+
+// gitWaitDelay bounds how long a cancelled git command is waited for.
+// git starts helpers that can keep the output pipe open after it dies.
+const gitWaitDelay = 10 * time.Second
 
 // refuseIncompleteCheckout rejects a tree that still needs Git LFS
 // objects or submodule checkouts. Those URLs are chosen by the
