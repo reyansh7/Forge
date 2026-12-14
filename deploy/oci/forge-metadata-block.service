@@ -1,0 +1,13 @@
+[Unit]
+Description=Block instance metadata from containers
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/block-metadata.sh
+
+[Install]
+WantedBy=docker.service
