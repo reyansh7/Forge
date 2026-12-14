@@ -63,47 +63,83 @@ Do not point a release's route at a container that has not passed its health che
 
 ## Backups
 
-`pg_dump` the Forge database, and copy `/etc/forge/forge.env` plus the data-key file to a place that is not only this disk. Object Storage's Always Free 20 GB can hold those dumps if you create the bucket yourself. A dump that has never been restored is not a proven backup. Restoring onto a second database is still an operator drill.
+`pg_dump` the Forge database, and copy `/etc/forge/forge.env` plus the data-key file to a place that is not only this disk. Object Storage's Always Free 20 GB can hold those dumps if you create the bucket yourself. A dump that has never been restored is not a proven backup.
+
+- Test a restore with `sudo sh /opt/forge/deploy/oci/restore-drill.sh`. It loads
+  the newest dump into a new database, `forge_restore_check`, prints row counts
+  beside the live ones, and refuses to run if that database already exists. It
+  never drops anything.
+- Secrets in the dump are sealed. Without the same data-key file they cannot be
+  read, so keep that file off this VM too.
+- Dumps are never deleted, so prune old ones by hand.
+- The dump holds Forge's database, not data inside application volumes.
+- Always Free includes five manual boot-volume backups. Nothing here creates or
+  schedules one.
 
 ## Memory budget (one A1 VM, 12 GB)
 
-Planning numbers, not measurements of this VM. "Cap" means systemd enforces it.
+Planning numbers, not measurements of this VM. "Enforced" means the kernel or
+Forge refuses to go past it.
 
 | Part | Budget | Basis |
 |------|--------|-------|
 | Ubuntu, sshd, journald, dockerd | 1.0 GB | estimate |
-| PostgreSQL | 0.5 GB | estimate; 60 MiB idle on the local Compose stack |
-| Redis and Caddy | 0.2 GB | estimate; 6 MiB and 11 MiB idle locally |
-| `forge-api` | 0.5 GB | cap (`MemoryMax=512M`) |
-| `forge-worker` | 1.0 GB | cap (`MemoryMax=1G`), excludes builds |
-| `forge-dashboard` | 1.0 GB | cap (`MemoryMax=1G`) |
-| One build at a time | 3.0 GB | reserve, **not enforced** |
-| Tenant apps | 4.8 GB | the remainder |
+| PostgreSQL | 0.5 GB | estimate; `shared_buffers` 128 MB and 40 connections are set |
+| Redis and Caddy | 0.5 GB | Redis enforced at 256 MB of data; Caddy estimate |
+| `forge-api` | 0.5 GB | enforced (`MemoryMax=512M`) |
+| `forge-worker` | 1.0 GB | enforced (`MemoryMax=1G`), excludes builds |
+| `forge-dashboard` | 0.5 GB | enforced (`MemoryMax=512M`) |
+| One build at a time | 3.0 GB, 1.5 CPUs | enforced (`forgebuild.slice`) |
+| Application containers | 4.0 GB | enforced by the worker (`FORGE_WORKLOAD_MEMORY_MB=4096`) |
+| Headroom | 1.0 GB | plus 2 GB of swap |
 
 - Each app container is capped at 256 MB by default and 2048 MB at most, so
-  4.8 GB is about 18 default apps. Forge does not add the limits up and refuse
-  an app that would not fit.
-- `docker build` gets no memory limit. A heavy build can take more than 3 GB
-  and push the host into the OOM killer.
-- The worker unit sets `FORGE_MAX_INFLIGHT_PER_NODE=1` (the code's default is
-  4), so one build runs at a time. Raising it multiplies the build reserve.
+  4 GB is 16 default apps. The worker adds up the limits of running containers
+  and refuses a release that would not fit. A release briefly runs beside the
+  one it replaces, so it needs room too.
+- A build that goes over 3 GB is killed and the deployment fails with that
+  reason. The previous release keeps serving.
+- The worker unit sets `FORGE_MAX_INFLIGHT_PER_NODE=1`, so one build runs at a
+  time. Raising it shares the same 3 GB between builds.
+- A build is refused when the disk has under 10 GB free.
 - Oracle's idle rule needs CPU, network **and** memory all under 20% over seven
   days. 20% of 12 GB is about 2.4 GB. An idle Forge may sit below that; check
   `free -h` after a day. Do not generate fake load.
 
+The tunables are `Environment=` lines in `forge-worker.service`. The environment
+file overrides them.
+
+## What protects the server
+
+| Failure | Prevented or contained by | Recovered by | Reported in |
+|---------|---------------------------|--------------|-------------|
+| Build uses too much memory or CPU | `forgebuild.slice`, held in place by `forgebuild-hold.service` | deployment fails, old release stays | deployment error |
+| Build or clone hangs | 20-minute timeout | same | deployment error |
+| Apps do not fit in memory | admission check before `docker run` | stop an app or lower a limit | deployment error |
+| Disk fills | 10 GB guard, log rotation, image and cache cleanup | free space | deployment error, worker log |
+| Release does not start | readiness check | old release stays | deployment error |
+| Reboot or Docker restart | `unless-stopped` on live containers, `live-restore` | automatic | |
+| Caddy restart | routes re-applied at worker start and every 30 s | automatic | worker log |
+| Worker dies mid-build | lease expires, sweeper re-queues (at most twice) | automatic | deployment status |
+| Redis restart | worker reconnects | automatic | worker log |
+| A container reaches instance metadata | `block-metadata.sh` drops TCP 80/443 to 169.254.169.254 | | |
+
+Not covered: nothing sends an alert, one VM is one point of failure, and losing
+the VM is recovered only from backups you copied elsewhere.
+
 ## Apply, step by step
 
-Nothing here has been run against a tenancy or an Ubuntu VM. Stop at the first
-check that fails. "Laptop" blocks are PowerShell; "VM" blocks run in the SSH
-session.
+Nothing here has been applied to a tenancy. The server settings were run in an
+x86 Ubuntu 24.04 systemd container, not on an ARM VM. Stop at the first check
+that fails. "Laptop" blocks are PowerShell; "VM" blocks run in the SSH session.
 
-### 0. `main` has the fixes
+### 0. `release/oracle` has the fixes
 
 Check, on the laptop:
 
 ```powershell
-git grep -q GO_VERSION=1.26.12 main -- deploy/oci/install-forge.sh; $?
-git grep -q disable_redirects main -- internal/proxy/caddy.go; $?
+git grep -q forgebuild-hold release/oracle -- deploy/oci/install-forge.sh; $?
+git grep -q disable_redirects release/oracle -- internal/proxy/caddy.go; $?
 ```
 
 Both print `True`.
@@ -133,7 +169,14 @@ terraform plan "-var-file=$HOME\forge-oci.tfvars" "-out=forge.tfplan"
 ```
 
 Check: `6 to add, 0 to change, 0 to destroy`; shape `VM.Standard.A1.Flex` with
-2 OCPUs and 12 GB; 50 GB boot volume; port 22 open to your IP only.
+2 OCPUs and 12 GB; 100 GB boot volume at 10 VPUs; port 22 open to your IP only.
+A `boot_volume_gbs` line in your variables file overrides the default of 100.
+A boot volume can grow but not shrink.
+
+Cost: 100 GB is inside the 200 GB Always Free block allowance. Oracle's price
+list also has a charge per volume performance unit, and the Always Free page
+does not say whether the default 10 units are included. A Free Tier account is
+not billed without an upgrade. Check cost analysis a day after applying.
 
 ### 3. Apply
 
@@ -177,7 +220,7 @@ Laptop, from the repository root. The two `-c` settings stop Windows from
 putting CRLF line endings into the shell scripts.
 
 ```powershell
-git -c core.autocrlf=false -c core.eol=lf archive --format=tar.gz -o forge.tar.gz main
+git -c core.autocrlf=false -c core.eol=lf archive --format=tar.gz -o forge.tar.gz release/oracle
 scp forge.tar.gz ubuntu@PUBLIC_IP:
 ```
 
@@ -235,6 +278,22 @@ sudo /opt/forge/deploy/oci/install-forge.sh check
 Check: every unit is `active`, Redis answers `PONG`, the health request
 succeeds, Go is `go1.26.12 linux/arm64`, and PostgreSQL, Redis, 8080, 3000 and
 2019 listen on loopback only.
+
+Then check the limits, here and again after the reboot in step 9:
+
+```text
+cat /sys/fs/cgroup/forgebuild.slice/memory.max           # 3221225472
+systemctl is-active forgebuild-hold forge-metadata-block # active, active
+sudo iptables -S DOCKER-USER | grep -c 169.254.169.254   # 2
+swapon --show                                            # /swapfile 2G
+redis-cli config get maxmemory                           # 268435456
+/usr/local/bin/node --version                            # v24
+```
+
+Upgrading an existing install: run the installer again. It adds
+`forgebuild-hold.service`, and the worker gives already-running apps the
+`unless-stopped` restart policy when it starts. Apps built earlier keep their
+old Node image until they are deployed again.
 
 ### 9. Ports, then reboot
 
@@ -306,4 +365,4 @@ A wildcard answers new application names. Caddy still has to route each name and
 
 ## Not done
 
-No VM was created from this repo. No `terraform plan` was run against a tenancy, because this machine has no OCI credentials. `terraform validate` was run earlier in Docker and succeeded. No public certificate has been issued. No GitHub push has reached a public Forge. The installer has not been executed on Ubuntu. A single VM is not highly available. Trusted, allowlisted repositories only. The acceptance list in `docs/OCI_ACCEPTANCE.md` is BLOCKED.
+No VM was created from this repo. No public certificate has been issued. No GitHub push has reached a public Forge. The full installer has not run; its server-setting steps ran in an x86 Ubuntu 24.04 container. Nothing ran on ARM64 except Go cross-compilation: the dashboard build, swap, SSH reload and the OCI network rules are unverified. A single VM is not highly available. Trusted, allowlisted repositories only. The acceptance list in `docs/OCI_ACCEPTANCE.md` is BLOCKED.

@@ -2,6 +2,12 @@
 
 Updated: 2026-12-12. Branches `fix/health-baseline` (from `main` at `fdde528`) and `feat/7.17-usage-telemetry`. Nothing pushed.
 
+## Oracle readiness (2026-12-14, branch `release/oracle`)
+- Single-VM limits, recovery and Node 24: see `docs/ORACLE_DEPLOYMENT.md`, ADR 0004.
+- Tested on Windows, Linux with `-race`, and in an x86 Ubuntu 24.04 systemd container. Nothing ran on an ARM VM.
+- `terraform apply` needs the owner's approval of a fresh plan.
+- The sections below describe the earlier 7.17 work and are older.
+
 ## Done
 - Setup: `.claude/` (agents, commands, skills, hooks, settings). Untracked.
 - Stage A: `docs/audit/ANALYSIS.md` (with a Stage B update section at the end).
