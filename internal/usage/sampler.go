@@ -75,11 +75,48 @@ func (s Sampler) Once(ctx context.Context, every time.Duration) (int, error) {
 	if len(mine) == 0 {
 		return 0, nil
 	}
-	labelled, err := s.Docker.ListLabelled(ctx)
+	verified, readings, err := s.read(ctx, mine)
 	if err != nil {
+		// A container that exits between `docker ps` and `docker stats`
+		// makes docker fail the WHOLE stats call, so every other
+		// container would lose this tick too (and a crash-looping app
+		// can do that every tick). Listing again drops the vanished one.
+		// One retry only: a Docker that keeps failing must not be
+		// hammered inside a single tick.
+		verified, readings, err = s.read(ctx, mine)
+		if err != nil {
+			return 0, err
+		}
+	}
+	if len(verified) == 0 {
+		return 0, nil
+	}
+	bucket := s.Now().UTC().Truncate(every)
+	samples := make([]store.UsageSample, 0, len(readings))
+	for _, r := range readings {
+		depID, ok := verified[r.ID]
+		if !ok {
+			continue // Docker answered for a container we did not ask about
+		}
+		samples = append(samples, store.UsageSample{
+			DeploymentID: depID, NodeID: s.NodeID, SampledAt: bucket,
+			CPUMillis: r.CPUMillis, MemUsedBytes: r.MemUsedBytes, MemLimitBytes: r.MemLimitBytes, Pids: r.Pids,
+		})
+	}
+	if err := s.Store.InsertUsageSamples(ctx, samples); err != nil {
 		return 0, err
 	}
+	return len(samples), nil
+}
 
+// read lists the labelled containers, keeps those that pass the
+// cross-check against this node's live rows, and asks Docker for their
+// usage. It returns container id -> deployment id and the readings.
+func (s Sampler) read(ctx context.Context, mine map[string]store.Deployment) (map[string]string, []runtime.ContainerUsage, error) {
+	labelled, err := s.Docker.ListLabelled(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 	verified := make(map[string]string) // container id -> deployment id
 	var ids []string
 	rejected := 0
@@ -108,29 +145,13 @@ func (s Sampler) Once(ctx context.Context, every time.Duration) (int, error) {
 		s.Log.Warn("usage: labelled containers failed the deployment cross-check", "count", rejected)
 	}
 	if len(ids) == 0 {
-		return 0, nil
+		return verified, nil, nil
 	}
-
 	readings, err := s.Docker.Stats(ctx, ids)
 	if err != nil {
-		return 0, err
+		return nil, nil, err
 	}
-	bucket := s.Now().UTC().Truncate(every)
-	samples := make([]store.UsageSample, 0, len(readings))
-	for _, r := range readings {
-		depID, ok := verified[r.ID]
-		if !ok {
-			continue // Docker answered for a container we did not ask about
-		}
-		samples = append(samples, store.UsageSample{
-			DeploymentID: depID, NodeID: s.NodeID, SampledAt: bucket,
-			CPUMillis: r.CPUMillis, MemUsedBytes: r.MemUsedBytes, MemLimitBytes: r.MemLimitBytes, Pids: r.Pids,
-		})
-	}
-	if err := s.Store.InsertUsageSamples(ctx, samples); err != nil {
-		return 0, err
-	}
-	return len(samples), nil
+	return verified, readings, nil
 }
 
 // Prune deletes samples older than the retention window.
@@ -139,18 +160,15 @@ func (s Sampler) Prune(ctx context.Context) error {
 	return err
 }
 
-// pruneEvery is how often the loop prunes. An hour keeps the DELETE
-// rare; it is a periodic pass, not a boot-only one, because a worker can
-// run for weeks.
-const pruneEvery = time.Hour
+// PruneEvery is how often RunPrune deletes expired samples.
+const PruneEvery = time.Hour
 
 // Run samples every interval until ctx ends. Each tick has its own
 // timeout shorter than the interval, and ticks never overlap because
-// they run on this one goroutine.
+// they run on this one goroutine. It does not prune: see RunPrune.
 func Run(ctx context.Context, s Sampler, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop() // release the ticker's timer when the worker shuts down
-	lastPrune := time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -161,14 +179,31 @@ func Run(ctx context.Context, s Sampler, every time.Duration) {
 				s.Log.Warn("usage sample failed", "err", err)
 			}
 			cancel()
-			if now := s.Now(); now.Sub(lastPrune) >= pruneEvery {
-				pruneCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-				if err := s.Prune(pruneCtx); err != nil && ctx.Err() == nil {
-					s.Log.Warn("usage prune failed", "err", err)
-				}
-				cancel()
-				lastPrune = now
-			}
+		}
+	}
+}
+
+// RunPrune deletes samples past retention once at startup and then every
+// `every`. It is separate from Run on purpose: retention is a promise about
+// stored data, so it must still hold after an operator sets
+// FORGE_USAGE_SAMPLE_EVERY=off (rows written earlier would otherwise stay
+// forever). The first pass is immediate so a worker that restarts more often
+// than hourly still prunes. A failed pass is logged and retried next time;
+// PruneUsage deletes in committed batches, so a pass that runs out of time
+// keeps the progress it made.
+func RunPrune(ctx context.Context, s Sampler, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		pruneCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		if err := s.Prune(pruneCtx); err != nil && ctx.Err() == nil {
+			s.Log.Warn("usage prune failed", "err", err)
+		}
+		cancel()
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 		}
 	}
 }

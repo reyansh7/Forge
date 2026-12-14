@@ -19,7 +19,7 @@ jobs:
       - name: test
         run: go test ./...
       - name: race
-        run: go test -race ./internal/store/ ./internal/worker/ ./internal/runtime/ ./internal/deploy/ ./internal/queue/ ./internal/schedule/ ./internal/httpapi/
+        run: go test -race ./internal/store/ ./internal/worker/ ./internal/runtime/ ./internal/deploy/ ./internal/queue/ ./internal/schedule/ ./internal/httpapi/ ./internal/usage/
 
   web:
     runs-on: ubuntu-latest

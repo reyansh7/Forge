@@ -1,4 +1,4 @@
-# 0004. Resource limits on a single VM
+# 0005. Resource limits on a single VM
 
 ## Context
 

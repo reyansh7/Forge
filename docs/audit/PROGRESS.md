@@ -1,9 +1,21 @@
 # Progress (resume here)
 
-Updated: 2026-12-12. Branches `fix/health-baseline` (from `main` at `fdde528`) and `feat/7.17-usage-telemetry`. Nothing pushed.
+Updated: 2026-12-13. Branches `fix/health-baseline` (from `main` at `fdde528`) and `feat/7.17-usage-telemetry`. Nothing pushed.
+
+## Phase 8 M0 (2026-12-12, newest)
+- Branch `phase8/m0-k3s-adr` from `feat/completion` (`87055d7`); plan and ADR commit `e22b0a3`. Nothing pushed.
+- Report: `docs/audit/CHECKPOINT_M0.md`. ADR 0004 is **Proposed**.
+- Owner decided (2026-12-13): `deploy/oci/` first, k3s after; M1 branches from `main` after 7.18 is merged;
+  table, PID ceiling and `client-go` accepted; try a per-pod AppArmor profile for BuildKit. No `START M1` yet.
+- Same day on this branch: Go 1.26.12 (`govulncheck` 0 findings), Caddy certificate fix, Oracle installer
+  fixes and memory budget. Nothing applied to any tenancy.
+- Apply steps are in `docs/ORACLE_DEPLOYMENT.md` (owner approved after a Forge hook denied the first attempt).
+- Waiting on the owner: review and merge; domain and Oracle account.
+- Open: `http://console.<zone>` serves the dashboard without redirecting to HTTPS; shown app URLs ignore the
+  apps zone; installer installs Ubuntu's Node 18.
 
 ## Oracle readiness (2026-12-14, branch `release/oracle`)
-- Single-VM limits, recovery and Node 24: see `docs/ORACLE_DEPLOYMENT.md`, ADR 0004.
+- Single-VM limits, recovery and Node 24: see `docs/ORACLE_DEPLOYMENT.md`, ADR 0005.
 - Tested on Windows, Linux with `-race`, and in an x86 Ubuntu 24.04 systemd container. Nothing ran on an ARM VM.
 - `terraform apply` needs the owner's approval of a fresh plan.
 - The sections below describe the earlier 7.17 work and are older.

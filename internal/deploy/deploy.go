@@ -294,6 +294,11 @@ func (h Handler) runPipeline(ctx context.Context, d store.Deployment, app store.
 	}
 	d.ContainerID = inst.ContainerID
 	d.HostPort = inst.HostPort
+	// Record the budget this container started with (defaults filled in).
+	// The application's settings can change later; samples are only
+	// comparable to the cap they were measured under.
+	budget := runtime.Resources{MemoryMB: app.MemoryMB, CPUMillis: app.CPUMillis, Pids: app.PidsLimit}.Resolved()
+	d.MemoryMB, d.CPUMillis, d.PidsLimit = budget.MemoryMB, budget.CPUMillis, budget.Pids
 	h.log().Info("provision container created",
 		"deployment_id", d.ID,
 		"container", container,

@@ -1,3 +1,5 @@
+import type { Recommendation } from "./recommendation-state";
+
 export type Project = {
   id: string;
   name: string;
@@ -794,6 +796,11 @@ export function getApplicationUsage(
   return apiFetch(`/forge-api/applications/${applicationId}/usage?window=${window}`).then((r) =>
     parse<{ window: string; series: UsageSeries[] }>(r),
   );
+}
+
+/** Read-only right-sizing suggestion (increment 7.18). Changes nothing. */
+export function getApplicationRecommendation(applicationId: string): Promise<Recommendation> {
+  return apiFetch(`/forge-api/applications/${applicationId}/recommendation`).then((r) => parse<Recommendation>(r));
 }
 
 export function getApplicationHealth(

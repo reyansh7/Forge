@@ -64,6 +64,7 @@ import {
 import type { WorkerNode } from "../../api";
 import { GitHubBinding } from "../../github-binding";
 import { UsagePanel } from "../../usage-panel";
+import { RecommendationPanel } from "../../recommendation-panel";
 
 const TABS = [
   { id: "overview", label: "Overview" },
@@ -815,6 +816,7 @@ export default function ApplicationPage() {
           <GitHubBinding applicationId={id} />
 
           <UsagePanel applicationId={id} />
+          <RecommendationPanel applicationId={id} />
 
           <div className="card">
             <h2>{pending ? "Current attempt" : "Latest attempt"}</h2>

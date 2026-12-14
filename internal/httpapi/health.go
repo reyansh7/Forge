@@ -77,6 +77,8 @@ type Server struct {
 	Discoverer func(ctx context.Context, project store.Project) ([]detect.Service, error)
 	// Usage is unused by /health. Read-only container CPU/memory samples (7.17).
 	Usage UsageStore
+	// Sizing feeds the read-only right-sizing suggestion (7.18).
+	Sizing SizingStore
 	// Volumes is unused by /health. Persistent named volumes (Phase 7.5).
 	Volumes VolumeStore
 	// Domains is unused by /health. Custom hostnames + ACME (Phase 7.6).
@@ -206,6 +208,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /operator/status", s.operatorStatus)
 	mux.HandleFunc("GET /applications/{id}/health", s.getApplicationHealth)
 	mux.HandleFunc("GET /applications/{id}/usage", s.getApplicationUsage)
+	mux.HandleFunc("GET /applications/{id}/recommendation", s.getApplicationRecommendation)
 	mux.HandleFunc("POST /applications/{id}/stop", s.stopApplication)
 	mux.HandleFunc("POST /applications/{id}/restart", s.restartApplication)
 	mux.HandleFunc("GET /applications/{id}/env", s.listEnv)

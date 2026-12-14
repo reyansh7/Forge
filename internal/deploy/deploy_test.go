@@ -1244,3 +1244,28 @@ func TestHandlerRollbackReusesImage(t *testing.T) {
 		t.Fatalf("status = %q", st.dep.Status)
 	}
 }
+
+// A container keeps the budget it started with even if the application's
+// settings change afterwards, so the deployment row records it (defaults
+// filled in). Right-sizing only compares samples taken under one budget.
+func TestHandlerRecordsTheLimitsTheContainerStartedWith(t *testing.T) {
+	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	pid := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee1"
+	aid := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee2"
+	st := &mem{
+		app: store.Application{ID: aid, ProjectID: pid, Name: "limits", RepositoryURL: store.SampleHelloURL, MemoryMB: 512},
+		dep: store.Deployment{ID: id, ProjectID: pid, ApplicationID: aid, Status: store.StatusQueued},
+	}
+	h := Handler{
+		Store: st, Fetcher: stubFetch{}, Builder: stubBuild{}, Runner: &limitRecorder{}, Router: &stubRouter{},
+		ProxyBase: "http://127.0.0.1:9080",
+		Health:    func(context.Context, int, time.Duration) error { return nil },
+	}
+	if err := h.Handle(context.Background(), testJob(id)); err != nil {
+		t.Fatal(err)
+	}
+	// MemoryMB was set; CPU and pids were left at 0 and must be recorded as the defaults.
+	if got := [3]int{st.dep.MemoryMB, st.dep.CPUMillis, st.dep.PidsLimit}; got != [3]int{512, 500, 256} {
+		t.Fatalf("recorded limits = %v, want [512 500 256]", got)
+	}
+}

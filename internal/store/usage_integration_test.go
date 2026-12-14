@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 )
@@ -185,5 +186,142 @@ func TestListUsageKeepsNewestRowsWhenCapped(t *testing.T) {
 	}
 	if len(got) != 3 || got[0].CPUMillis != 2 || got[2].CPUMillis != 4 {
 		t.Fatalf("want the newest three (cpu 2,3,4) oldest first, got %+v", got)
+	}
+}
+
+// A backlog bigger than one batch must still be cleared completely. One
+// giant DELETE can outlast the caller's timeout and roll back every
+// time, so the delete runs in small committed batches in a loop.
+func TestPruneUsageClearsABacklogLargerThanOneBatch(t *testing.T) {
+	pg := postgresForTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	f := newUsageFixture(t, pg)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	var in []UsageSample
+	for i := 0; i < 5; i++ {
+		in = append(in, f.sample(now.Add(-8*24*time.Hour+time.Duration(i)*30*time.Second)))
+	}
+	in = append(in, f.sample(now)) // recent: must survive
+	if err := pg.InsertUsageSamples(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+
+	cutoff := now.Add(-7 * 24 * time.Hour)
+	deleted, err := pg.pruneUsage(ctx, cutoff, 2) // 5 old rows, batch of 2: three passes
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted < 5 {
+		t.Fatalf("deleted %d, want at least the 5 old rows of this test", deleted)
+	}
+	got, _ := pg.ListUsage(ctx, f.owner.ID, f.appID, now.Add(-9*24*time.Hour))
+	if len(got) != 1 || !got[0].SampledAt.Equal(now) {
+		t.Fatalf("after prune: %d rows left, want only the recent one: %+v", len(got), got)
+	}
+}
+
+// The limits a container STARTED with are recorded on its deployment row,
+// because the application's settings can change later and the container keeps
+// the budget it started with. Right-sizing must never mix samples taken under
+// different limits, so every sample needs a trustworthy limit to join on.
+func TestDeploymentRecordsTheLimitsItStartedWith(t *testing.T) {
+	pg := postgresForTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	f := newUsageFixture(t, pg)
+
+	d := f.deployment
+	d.Status = StatusDeploying
+	d.MemoryMB, d.CPUMillis, d.PidsLimit = 512, 750, 128
+	if err := pg.UpdateDeployment(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	read := func() (mem, cpu, pids int) {
+		var m, c, p sql.NullInt64
+		if err := pg.db.QueryRowContext(ctx, `SELECT memory_mb, cpu_millis, pids_limit FROM deployments WHERE id = $1::uuid`, d.ID).Scan(&m, &c, &p); err != nil {
+			t.Fatal(err)
+		}
+		return int(m.Int64), int(c.Int64), int(p.Int64)
+	}
+	if m, c, p := read(); m != 512 || c != 750 || p != 128 {
+		t.Fatalf("snapshot = %d/%d/%d, want 512/750/128", m, c, p)
+	}
+
+	// A later status-only write carries zeros and must not erase the snapshot.
+	later := f.deployment
+	later.Status = StatusLive
+	if err := pg.UpdateDeployment(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	if m, c, p := read(); m != 512 || c != 750 || p != 128 {
+		t.Fatalf("status-only write changed the snapshot to %d/%d/%d", m, c, p)
+	}
+}
+
+// Right-sizing reads usage together with the limits each container started
+// with. Only production counts (a preview is a different workload), the owner
+// scoping is the same as ListUsage, and an unknown limit stays unknown.
+func TestListSizingSamplesCarryRecordedLimitsOwnerOnlyProductionOnly(t *testing.T) {
+	pg := postgresForTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	f := newUsageFixture(t, pg)
+
+	// Production deployment with a recorded budget.
+	d := f.deployment
+	d.Status = StatusDeploying
+	d.MemoryMB, d.CPUMillis, d.PidsLimit = 512, 750, 128
+	if err := pg.UpdateDeployment(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	// A preview deployment of the same app: must not appear.
+	prev, err := pg.CreateDeploymentIn(ctx, f.appID, EnvPreview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	pv := f.sample(now)
+	pv.DeploymentID = prev.ID
+	if err := pg.InsertUsageSamples(ctx, []UsageSample{f.sample(now), pv}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := pg.ListSizingSamples(ctx, f.owner.ID, f.appID, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].DeploymentID != f.deployment.ID || got[0].MemoryMB != 512 || got[0].CPUMillisLimit != 750 {
+		t.Fatalf("got %+v, want the one production sample with limits 512/750", got)
+	}
+	if got[0].CPUMillis != 480 || got[0].MemUsedBytes != 64<<20 {
+		t.Fatalf("usage values lost: %+v", got[0])
+	}
+
+	// A stranger gets nothing.
+	other, err := pg.ListSizingSamples(ctx, "00000000-0000-4000-8000-000000000001", f.appID, now.Add(-time.Hour))
+	if err != nil || len(other) != 0 {
+		t.Fatalf("stranger got %d rows, err %v", len(other), err)
+	}
+}
+
+// A deployment that started before limits were recorded has NULL limits;
+// they come back as 0 (unknown), never as a guessed default.
+func TestListSizingSamplesReportsUnknownLimitsAsZero(t *testing.T) {
+	pg := postgresForTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	f := newUsageFixture(t, pg)
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := pg.InsertUsageSamples(ctx, []UsageSample{f.sample(now)}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := pg.ListSizingSamples(ctx, f.owner.ID, f.appID, now.Add(-time.Hour))
+	if err != nil || len(got) != 1 {
+		t.Fatalf("rows %d err %v", len(got), err)
+	}
+	if got[0].MemoryMB != 0 || got[0].CPUMillisLimit != 0 {
+		t.Fatalf("unknown limits must be 0, got %d/%d", got[0].MemoryMB, got[0].CPUMillisLimit)
 	}
 }
