@@ -30,3 +30,15 @@ func TestPrivateServiceIsNeverRouted(t *testing.T) {
 		}
 	}
 }
+
+// Whatever a service is called, the address built from its alias must be
+// recognised as private, or the proxy would publish it.
+func TestEveryAliasMakesARecognisedInternalURL(t *testing.T) {
+	const app = "33333333-3333-3333-3333-333333333333"
+	for _, c := range [][2]string{{"localhost", ""}, {"Localhost", ""}, {"api", "localhost"}, {"a.b", ""}, {"host", ""}, {"", ""}, {"api", "my-api"}} {
+		alias := store.BridgeAlias(c[0], c[1], app)
+		if u := store.InternalServiceURL(alias, 8080); !store.IsInternalServiceURL(u) {
+			t.Fatalf("name %q local host %q gives %q, which would be routed", c[0], c[1], u)
+		}
+	}
+}
