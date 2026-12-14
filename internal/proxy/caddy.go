@@ -191,7 +191,7 @@ func controlPlaneSite(appsDomain, host, upstream string) string {
 	if strings.ContainsAny(upstream, " \t\n;/{}") {
 		return ""
 	}
-	return "\nhttp://" + host + " {\n\treverse_proxy " + upstream + "\n}\n\nhttps://" + host + " {\n\ttls {\n\t\tissuer acme\n\t}\n\treverse_proxy " + upstream + "\n}\n"
+	return "\nhttp://" + host + " {\n\tredir https://" + host + "{uri} permanent\n}\n\nhttps://" + host + " {\n\ttls {\n\t\tissuer acme\n\t}\n\treverse_proxy " + upstream + "\n}\n"
 }
 
 func writeCustomDomainSites(b *bytes.Buffer, upstreamHost string, live []store.Deployment, domains []store.ApplicationDomain) {

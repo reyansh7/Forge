@@ -165,6 +165,10 @@ Add the two records under [Domain](#domain) (on Cloudflare, "DNS only"). Do this
 before installing: Caddy asks Let's Encrypt as soon as the worker starts, and
 failed attempts are rate limited.
 
+A free DuckDNS name works: `ZONE` is `NAME.duckdns.org`, you set its IP to the
+VM's address on duckdns.org, and every name under it resolves there without
+extra records. Keep the DuckDNS token private.
+
 Check: `nslookup console.ZONE` and `nslookup test.ZONE` return the VM address.
 
 ### 6. Copy the code
@@ -256,8 +260,8 @@ Check: the issuer names Let's Encrypt. If not, read
 
 ### 11. First owner
 
-`http://console.ZONE` also serves the dashboard and does not redirect to HTTPS,
-so never type a password there. Use a tunnel:
+`http://console.ZONE` redirects to HTTPS. Create the owner through a tunnel, so
+it exists before anyone else can reach the sign-up page:
 
 ```powershell
 ssh -L 3000:127.0.0.1:3000 ubuntu@PUBLIC_IP

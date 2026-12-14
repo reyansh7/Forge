@@ -222,3 +222,19 @@ func TestRenderCaddyfileKeepsCertificateManagement(t *testing.T) {
 		t.Fatalf("missing auto_https disable_redirects: %s", raw)
 	}
 }
+
+// The console takes passwords and sets the session cookie, so plain HTTP must
+// only redirect. Caddy answers ACME HTTP-01 before this route runs.
+func TestControlPlaneSiteRedirectsHTTP(t *testing.T) {
+	raw := controlPlaneSite("example.com", "console.example.com", "127.0.0.1:3000")
+	plain, secure, ok := strings.Cut(raw, "https://console.example.com {")
+	if !ok {
+		t.Fatalf("missing HTTPS site: %s", raw)
+	}
+	if !strings.Contains(plain, "redir https://console.example.com{uri} permanent") || strings.Contains(plain, "reverse_proxy") {
+		t.Fatalf("HTTP must only redirect: %s", raw)
+	}
+	if !strings.Contains(secure, "reverse_proxy 127.0.0.1:3000") {
+		t.Fatalf("HTTPS must proxy the dashboard: %s", raw)
+	}
+}
