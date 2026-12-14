@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -42,6 +43,18 @@ func (h ExampleHandler) Handle(ctx context.Context, job queue.Job) error {
 	// Do not log Payload. Future jobs may accidentally carry secrets.
 	h.log().Info("example job processed", "id", job.ID, "type", job.Type)
 	return nil
+}
+
+// handleSafely turns a panic in one job into that job's error. Without
+// it a single bad deployment stops the worker and every job after it.
+// The stack is in the error because nothing else will print it.
+func handleSafely(ctx context.Context, h Handler, job queue.Job) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("job panicked: %v\n%s", r, debug.Stack())
+		}
+	}()
+	return h.Handle(ctx, job)
 }
 
 // Run consumes q until ctx is cancelled.
@@ -86,7 +99,7 @@ func Run(ctx context.Context, q queue.JobQueue, h Handler, log *slog.Logger) err
 		// Do not log Payload. Deploy JSON is an id; future types might
 		// accidentally include an env value.
 		started := time.Now()
-		err = h.Handle(ctx, job)
+		err = handleSafely(ctx, h, job)
 		log.Info("job finished",
 			"id", job.ID,
 			"type", job.Type,
@@ -159,7 +172,7 @@ func RunConcurrent(ctx context.Context, q queue.JobQueue, h Handler, limit int, 
 		go func(job queue.Job) {
 			defer wg.Done()
 			started := time.Now()
-			err := h.Handle(ctx, job)
+			err := handleSafely(ctx, h, job)
 			<-sem
 			if errors.Is(err, queue.ErrDefer) {
 				// The slot is free so a dependency can run. Wait
