@@ -62,6 +62,11 @@ func TestDockerAdmissionRefusesAndPersistSurvives(t *testing.T) {
 }
 
 func TestDockerPruneImagesKeepsWantedAndUsed(t *testing.T) {
+	// Pruning also removes dangling images and old build cache that have
+	// nothing to do with Forge, so it needs a daemon you can spare.
+	if os.Getenv("FORGE_TEST_PRUNE") != "1" {
+		t.Skip("set FORGE_TEST_PRUNE=1 on a disposable Docker daemon: this removes dangling images and build cache")
+	}
 	ctx := dockerForTest(t)
 	dir := t.TempDir()
 	const keep, used, stale = "forge-app-prunetestkeep", "forge-app-prunetestused", "forge-app-prunetestold"
@@ -99,6 +104,11 @@ func TestDockerPruneImagesKeepsWantedAndUsed(t *testing.T) {
 }
 
 func TestDockerPruneImagesRemovesNothingWithoutKeepSet(t *testing.T) {
+	// Pruning also removes dangling images and old build cache that have
+	// nothing to do with Forge, so it needs a daemon you can spare.
+	if os.Getenv("FORGE_TEST_PRUNE") != "1" {
+		t.Skip("set FORGE_TEST_PRUNE=1 on a disposable Docker daemon: this removes dangling images and build cache")
+	}
 	ctx := dockerForTest(t)
 	removed, err := HostDocker{}.PruneImages(ctx, func(context.Context) (map[string]bool, error) {
 		return nil, errors.New("database is down")

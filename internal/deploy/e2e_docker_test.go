@@ -7,6 +7,8 @@ package deploy
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -59,7 +61,11 @@ func TestEndToEndFaults(t *testing.T) {
 	if err := pg.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	hash, err := store.HashPassword("local-e2e-only")
+	var secret [16]byte
+	if _, err := rand.Read(secret[:]); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := store.HashPassword(hex.EncodeToString(secret[:]))
 	if err != nil {
 		t.Fatal(err)
 	}
