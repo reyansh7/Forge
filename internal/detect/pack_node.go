@@ -151,7 +151,7 @@ func nodeDockerfile(idx fileIndex, man npmManifest, res Result, cfg startConfig)
 	}
 
 	var b strings.Builder
-	b.WriteString("FROM node:20-alpine\nWORKDIR /app\nCOPY . .\n")
+	b.WriteString("FROM node:24-alpine\nWORKDIR /app\nCOPY . .\n")
 	b.WriteString("RUN ")
 	b.WriteString(install)
 	b.WriteString("\n")
@@ -283,7 +283,7 @@ func nodeStaticDockerfile(install, run string, hasBuild bool, outDir string, por
 		outDir = "dist"
 	}
 	var b strings.Builder
-	b.WriteString("FROM node:20-alpine AS build\nWORKDIR /app\nCOPY . .\nRUN ")
+	b.WriteString("FROM node:24-alpine AS build\nWORKDIR /app\nCOPY . .\nRUN ")
 	b.WriteString(install)
 	b.WriteString("\n")
 	if hasBuild {
@@ -352,7 +352,7 @@ func nodeNeedStart(man npmManifest, framework string) error {
 	return needRunConfig("Node.js", why)
 }
 
-const nodeGenericDockerfile = `FROM node:20-alpine
+const nodeGenericDockerfile = `FROM node:24-alpine
 WORKDIR /app
 COPY . .
 RUN npm install --omit=dev

@@ -6,14 +6,14 @@ import (
 )
 
 func TestDockerfilePlatformError(t *testing.T) {
-	amd := []byte("FROM --platform=linux/amd64 node:20-alpine\nEXPOSE 3000\n")
+	amd := []byte("FROM --platform=linux/amd64 node:24-alpine\nEXPOSE 3000\n")
 	if err := DockerfilePlatformError(amd, "arm64"); err == nil || !strings.Contains(err.Error(), "unsupported_arch") {
 		t.Fatalf("amd64 pin on arm64: %v", err)
 	}
 	if err := DockerfilePlatformError(amd, "amd64"); err != nil {
 		t.Fatal(err)
 	}
-	plain := []byte("FROM node:20-alpine\n")
+	plain := []byte("FROM node:24-alpine\n")
 	if err := DockerfilePlatformError(plain, "arm64"); err != nil {
 		t.Fatal(err)
 	}
