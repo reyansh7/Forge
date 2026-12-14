@@ -200,7 +200,7 @@ func writeCustomDomainSites(b *bytes.Buffer, upstreamHost string, live []store.D
 	}
 	index := map[string]store.Deployment{}
 	for _, d := range live {
-		if d.HostPort < 1 || d.HostPort > 65535 {
+		if store.IsInternalServiceURL(d.PublicURL) || d.HostPort < 1 || d.HostPort > 65535 {
 			continue
 		}
 		if _, err := store.ParseUUID(d.ID); err != nil {
@@ -247,7 +247,9 @@ func writeCustomDomainSites(b *bytes.Buffer, upstreamHost string, live []store.D
 
 func writeAppRoutes(b *bytes.Buffer, upstreamHost string, live []store.Deployment) {
 	for _, d := range live {
-		if d.HostPort < 1 || d.HostPort > 65535 {
+		// A private service is LIVE but reachable only on its project
+		// network. Every full route write passes through here.
+		if store.IsInternalServiceURL(d.PublicURL) || d.HostPort < 1 || d.HostPort > 65535 {
 			continue
 		}
 		id := strings.ToLower(strings.TrimSpace(d.ID))

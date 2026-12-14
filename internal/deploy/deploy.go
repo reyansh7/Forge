@@ -399,12 +399,14 @@ func (h Handler) runPipeline(ctx context.Context, d store.Deployment, app store.
 		if env, err := store.ParseEnvironment(d.Environment); err == nil && env == store.EnvProduction {
 			if err := h.ensurePlatformHost(ctx, app.ID, slug); err != nil {
 				_ = h.Runner.Stop(ctx, container)
+				unlockRoutes()
 				return h.fail(ctx, d, store.StatusDeploying, err)
 			}
 		}
 		if err := h.route(ctx, d); err != nil {
 			_ = h.Runner.Stop(ctx, container)
 			h.restoreRoutes(ctx)
+			unlockRoutes()
 			return h.fail(ctx, d, store.StatusDeploying, err)
 		}
 	}
@@ -424,6 +426,7 @@ func (h Handler) runPipeline(ctx context.Context, d store.Deployment, app store.
 	if err != nil {
 		_ = h.Runner.Stop(ctx, container)
 		h.restoreRoutes(ctx)
+		unlockRoutes()
 		return h.fail(ctx, d, store.StatusDeploying, err)
 	}
 	unlockRoutes()
@@ -568,14 +571,16 @@ func (h Handler) runBuild(ctx context.Context, d *store.Deployment, app store.Ap
 	buildAt := time.Now()
 	// Refuse before the build, not after: a deploy that cannot start
 	// should not spend minutes and disk first.
-	if err := h.preflight(ctx, app); err != nil {
-		return detect.Result{}, h.fail(ctx, *d, store.StatusBuilding, err)
-	}
+	// One deadline for every Docker call of the build phase. Failures are
+	// still recorded on ctx, which has not expired.
 	buildCtx := ctx
 	if h.BuildTimeout > 0 {
 		var cancel context.CancelFunc
 		buildCtx, cancel = context.WithTimeout(ctx, h.BuildTimeout)
 		defer cancel()
+	}
+	if err := h.preflight(buildCtx, app); err != nil {
+		return detect.Result{}, h.fail(ctx, *d, store.StatusBuilding, err)
 	}
 	log, err, cacheLabel := h.buildWithCache(buildCtx, app, buildDir, image, d.RuntimeKind, env)
 	if err != nil && ctx.Err() == nil && errors.Is(buildCtx.Err(), context.DeadlineExceeded) {
@@ -592,7 +597,7 @@ func (h Handler) runBuild(ctx context.Context, d *store.Deployment, app store.Ap
 		meas.contextBytes = n
 	}
 	if err == nil {
-		if n, ok := imageSize(ctx, h.Builder, image); ok {
+		if n, ok := imageSize(buildCtx, h.Builder, image); ok {
 			meas.imageKnown = true
 			meas.imageBytes = n
 		}
