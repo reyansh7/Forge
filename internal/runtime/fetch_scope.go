@@ -171,6 +171,7 @@ func fetchSHAScoped(ctx context.Context, env []string, remote, dest, sha, root s
 		return fmt.Errorf("fetch: git fetch failed: %s", truncate(string(out), 300))
 	}
 	checkout := exec.CommandContext(ctx, "git", "-C", dest, "checkout", "--force", "FETCH_HEAD")
+	checkout.WaitDelay = gitWaitDelay
 	checkout.Env = env
 	if out, err := checkout.CombinedOutput(); err != nil {
 		return fmt.Errorf("fetch: git checkout failed: %s", truncate(string(out), 300))
